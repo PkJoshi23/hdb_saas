@@ -1,0 +1,11 @@
+# Installed in the ingestion / RAG-query phases.
+-r requirements.txt
+docling
+sentence-transformers
+faiss-cpu
+rank-bm25
+groq
+google-genai
+openai
+python-dotenv
+ddgs

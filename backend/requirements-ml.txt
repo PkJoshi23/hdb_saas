@@ -1,0 +1,6 @@
+# Installed in the ML-serving phase. The real price model (hdb_price_model.pkl)
+# is a LightGBM model saved with pickle, bundled with its postal-code lookup
+# table - see app/ml/predictor.py.
+-r requirements.txt
+lightgbm==4.6.0
+numpy

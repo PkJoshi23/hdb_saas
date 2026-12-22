@@ -1,0 +1,655 @@
+"use client";
+
+import {
+  Fragment,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
+import {
+  ask,
+  resumeAsk,
+  type AskResult,
+  type ConfirmField,
+  type HistoryMessage,
+  type MissingField,
+} from "@/lib/api";
+
+const EXAMPLES = [
+  "How much is my Sembawang flat worth?",
+  "When do I need an HFE letter before buying a resale flat?",
+  "What's a 4 room flat in Tampines worth, and what grants could I claim?",
+];
+
+const DISCLAIMER = "Estimates only — not official HDB advice.";
+
+const currency = new Intl.NumberFormat("en-SG", {
+  style: "currency",
+  currency: "SGD",
+  maximumFractionDigits: 0,
+});
+
+// Web search titles are scraped, not an API field, and occasionally come
+// back as several titles run together - cap the display length so one bad
+// result can't blow out the layout.
+function truncate(s: string, max = 50) {
+  return s.length > max ? s.slice(0, max - 1).trimEnd() + "…" : s;
+}
+
+function summarize(res: AskResult): string {
+  const parts: string[] = [];
+  if (res.price) {
+    parts.push(
+      res.price.error
+        ? `Price estimate failed: ${res.price.error}`
+        : `Estimated price: ${currency.format(res.price.estimated_price ?? 0)}`
+    );
+  }
+  if (res.policy) {
+    parts.push(res.policy.error ? `Policy answer failed: ${res.policy.error}` : res.policy.answer ?? "");
+  }
+  return parts.join("\n\n");
+}
+
+type DisplayMsg =
+  | { id: string; role: "user"; text: string }
+  | { id: string; role: "assistant"; kind: "result"; price?: AskResult["price"]; policy?: AskResult["policy"] }
+  | {
+      id: string;
+      role: "assistant";
+      kind: "needs_input";
+      sessionId: string;
+      fields: MissingField[];
+      resolved?: Record<string, string | number>;
+    }
+  | {
+      id: string;
+      role: "assistant";
+      kind: "needs_confirmation";
+      sessionId: string;
+      fields: ConfirmField[];
+      address?: string | null;
+      warnings?: string[];
+      resolved?: Record<string, string | number>;
+    }
+  | { id: string; role: "assistant"; kind: "error"; text: string };
+
+function newId() {
+  return Math.random().toString(36).slice(2);
+}
+
+export function Chat() {
+  const [messages, setMessages] = useState<DisplayMsg[]>([]);
+  const [apiHistory, setApiHistory] = useState<HistoryMessage[]>([]);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const bottomRef = useRef<HTMLDivElement>(null);
+  // The policy answer can arrive early, alongside a needs_confirmation step (it runs in
+  // parallel with price confirmation) - the backend still carries it in its final "done"
+  // response too, since it's just persisted state, so track which sessions already showed it
+  // to avoid displaying the same answer twice.
+  const policyShownFor = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages, busy]);
+
+  function applyResult(res: AskResult) {
+    if (res.status === "needs_input") {
+      setMessages((m) => [
+        ...m,
+        {
+          id: newId(),
+          role: "assistant",
+          kind: "needs_input",
+          sessionId: res.session_id,
+          fields: res.missing_fields ?? [],
+        },
+      ]);
+    } else if (res.status === "needs_confirmation") {
+      // The policy answer runs in parallel with the price confirmation, so it can already be
+      // in - show it now rather than holding it until the user confirms their flat's details.
+      setMessages((m) => [
+        ...m,
+        {
+          id: newId(),
+          role: "assistant",
+          kind: "needs_confirmation",
+          sessionId: res.session_id,
+          fields: res.confirm_fields?.fields ?? [],
+          address: res.confirm_fields?.address,
+          warnings: res.confirm_fields?.warnings,
+        },
+        ...(res.policy ? [{ id: newId(), role: "assistant" as const, kind: "result" as const, policy: res.policy }] : []),
+      ]);
+      if (res.policy) {
+        policyShownFor.current.add(res.session_id);
+        setApiHistory((h) => [...h, { role: "assistant", content: summarize({ ...res, price: undefined }) }]);
+      }
+    } else {
+      const alreadyShownPolicy = policyShownFor.current.has(res.session_id);
+      const policy = alreadyShownPolicy ? undefined : res.policy;
+      setMessages((m) => [...m, { id: newId(), role: "assistant", kind: "result", price: res.price, policy }]);
+      setApiHistory((h) => [...h, { role: "assistant", content: summarize({ ...res, policy }) }]);
+    }
+  }
+
+  function applyError(err: unknown) {
+    setMessages((m) => [
+      ...m,
+      {
+        id: newId(),
+        role: "assistant",
+        kind: "error",
+        text: err instanceof Error ? err.message : "Couldn't get an answer.",
+      },
+    ]);
+  }
+
+  async function send(text: string) {
+    if (!text.trim() || busy) return;
+    const historySnapshot = apiHistory;
+    setMessages((m) => [...m, { id: newId(), role: "user", text }]);
+    setApiHistory((h) => [...h, { role: "user", content: text }]);
+    setInput("");
+    setBusy(true);
+    try {
+      applyResult(await ask(text, historySnapshot));
+    } catch (err) {
+      applyError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function continueNeedsInput(
+    msg: Extract<DisplayMsg, { kind: "needs_input" }>,
+    answers: Record<string, string | number>
+  ) {
+    setBusy(true);
+    const answeredText = msg.fields.map((f) => `${f.label}: ${answers[f.field]}`).join(", ");
+    setMessages((m) => m.map((x) => (x.id === msg.id ? { ...x, resolved: answers } : x)));
+    setApiHistory((h) => [...h, { role: "user", content: answeredText }]);
+    try {
+      applyResult(await resumeAsk(msg.sessionId, answers));
+    } catch (err) {
+      applyError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function continueNeedsConfirmation(
+    msg: Extract<DisplayMsg, { kind: "needs_confirmation" }>,
+    answers: Record<string, string | number>
+  ) {
+    setBusy(true);
+    const confirmedText = msg.fields.map((f) => `${f.label}: ${answers[f.field] ?? f.value}`).join(", ");
+    setMessages((m) => m.map((x) => (x.id === msg.id ? { ...x, resolved: answers } : x)));
+    setApiHistory((h) => [...h, { role: "user", content: `Confirmed: ${confirmedText}` }]);
+    try {
+      applyResult(await resumeAsk(msg.sessionId, answers));
+    } catch (err) {
+      applyError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function startOver() {
+    setMessages([]);
+    setApiHistory([]);
+    setInput("");
+  }
+
+  const isEmpty = messages.length === 0;
+
+  return isEmpty ? (
+    <div className="scroll-hidden flex min-h-0 flex-1 flex-col items-center justify-center gap-7 overflow-y-auto px-6 py-10">
+      <div className="max-w-xl text-center">
+        <h1 className="font-[family-name:var(--font-display)] text-3xl font-black leading-[1.1] tracking-tight text-ink sm:text-4xl">
+          What&apos;s your flat worth, and what can you claim for it?
+        </h1>
+      </div>
+
+      <Composer
+        value={input}
+        onChange={setInput}
+        onSubmit={() => send(input)}
+        busy={busy}
+        autoFocus
+        placeholder="e.g. How much is my 4-room flat in Yishun worth?"
+      />
+
+      <div className="flex w-full max-w-xl flex-col gap-2">
+        {EXAMPLES.map((q) => (
+          <button
+            key={q}
+            onClick={() => send(q)}
+            className="rounded-xl border border-rule/70 bg-panel px-4 py-3 text-left text-sm text-ink transition-[color,background-color,border-color,transform] duration-150 hover:border-teal/50 hover:bg-teal/5 active:scale-[0.98] active:bg-teal/10"
+          >
+            {q}
+          </button>
+        ))}
+      </div>
+    </div>
+  ) : (
+    <div className="animate-rise-in flex min-h-0 flex-1 flex-col">
+      <div className="scroll-hidden min-h-0 flex-1 overflow-y-auto">
+        <div className="sticky top-0 z-10 flex justify-end bg-concrete/85 px-6 py-2 backdrop-blur-sm">
+          <button
+            onClick={startOver}
+            className="-m-2 rounded-full px-2 py-2 text-sm text-ink-soft underline decoration-rule decoration-1 underline-offset-4 transition-[color,background-color] duration-150 hover:text-ink hover:decoration-ink-soft active:bg-ink/5"
+          >
+            New chat
+          </button>
+        </div>
+        <div className="flex flex-col gap-6 px-6 pb-6">
+          {messages.map((msg) => (
+            <MessageBubble
+              key={msg.id}
+              msg={msg}
+              busy={busy}
+              onSubmitFields={(answers) =>
+                msg.role === "assistant" && msg.kind === "needs_input" && continueNeedsInput(msg, answers)
+              }
+              onSubmitConfirmation={(answers) =>
+                msg.role === "assistant" && msg.kind === "needs_confirmation" && continueNeedsConfirmation(msg, answers)
+              }
+            />
+          ))}
+          {busy && <TypingIndicator />}
+          <div ref={bottomRef} />
+        </div>
+      </div>
+
+      <div className="relative shrink-0">
+        <div className="pointer-events-none absolute inset-x-0 -top-6 h-6 bg-gradient-to-t from-concrete to-transparent" />
+        <div className="px-6 pb-5 pt-2">
+          <Composer
+            value={input}
+            onChange={setInput}
+            onSubmit={() => send(input)}
+            busy={busy}
+            placeholder="Ask a follow-up…"
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Composer({
+  value,
+  onChange,
+  onSubmit,
+  busy,
+  autoFocus,
+  placeholder,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  onSubmit: () => void;
+  busy: boolean;
+  autoFocus?: boolean;
+  placeholder: string;
+}) {
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+  }, [value]);
+
+  function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      onSubmit();
+    }
+  }
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    onSubmit();
+  }
+
+  return (
+    <div className="mx-auto w-full max-w-xl">
+      <form
+        onSubmit={handleSubmit}
+        className="flex items-end gap-2 rounded-3xl border border-rule/70 bg-panel px-4 py-2 shadow-sm transition-shadow focus-within:border-teal/60 focus-within:shadow-md"
+      >
+        <textarea
+          ref={textareaRef}
+          rows={1}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder={placeholder}
+          autoFocus={autoFocus}
+          className="max-h-[200px] flex-1 resize-none bg-transparent py-2 text-[0.9375rem] leading-relaxed text-ink placeholder:text-ink-soft/70 focus:outline-none"
+        />
+        <button
+          type="submit"
+          disabled={busy || !value.trim()}
+          aria-label="Send"
+          className="mb-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-teal text-white transition-[background-color,transform] duration-150 hover:bg-teal-ink active:scale-[0.92] disabled:bg-rule disabled:text-ink-soft disabled:active:scale-100"
+        >
+          <ArrowUpIcon />
+        </button>
+      </form>
+      <p className="mt-2.5 text-center text-xs text-ink-soft">{DISCLAIMER}</p>
+    </div>
+  );
+}
+
+function ArrowUpIcon() {
+  return (
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 19V5M5 12l7-7 7 7" />
+    </svg>
+  );
+}
+
+function AssistantAvatar() {
+  return (
+    <div className="mt-0.5 flex h-7 w-7 shrink-0 select-none items-center justify-center rounded-full bg-teal text-xs font-bold text-white">
+      F
+    </div>
+  );
+}
+
+function TypingIndicator() {
+  return (
+    <div className="flex gap-3">
+      <AssistantAvatar />
+      <div className="flex items-center gap-1 pt-3">
+        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-ink-soft [animation-delay:-0.3s]" />
+        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-ink-soft [animation-delay:-0.15s]" />
+        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-ink-soft" />
+      </div>
+    </div>
+  );
+}
+
+function MessageBubble({
+  msg,
+  busy,
+  onSubmitFields,
+  onSubmitConfirmation,
+}: {
+  msg: DisplayMsg;
+  busy: boolean;
+  onSubmitFields: (answers: Record<string, string | number>) => void;
+  onSubmitConfirmation: (answers: Record<string, string | number>) => void;
+}) {
+  if (msg.role === "user") {
+    return (
+      <div className="animate-rise-in flex justify-end">
+        <div className="max-w-[75%] whitespace-pre-wrap rounded-3xl bg-panel px-4 py-2.5 text-[0.9375rem] leading-relaxed text-ink shadow-sm">
+          {msg.text}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="animate-rise-in flex gap-3">
+      <AssistantAvatar />
+      <div className="min-w-0 flex-1 pt-0.5 text-[0.9375rem] leading-relaxed text-ink">
+        {msg.kind === "error" && <p className="text-error">{msg.text}</p>}
+
+        {msg.kind === "needs_input" &&
+          (msg.resolved ? (
+            <div className="inline-block rounded-xl border border-rule/70 bg-panel px-4 py-3">
+              <dl className="grid grid-cols-[auto_auto] gap-x-6 gap-y-1.5">
+                {msg.fields.map((f) => (
+                  <Fragment key={f.field}>
+                    <dt className="text-sm text-ink-soft">{f.label}</dt>
+                    <dd className="text-sm font-medium text-ink">{msg.resolved![f.field]}</dd>
+                  </Fragment>
+                ))}
+              </dl>
+            </div>
+          ) : (
+            <NeedsInputForm fields={msg.fields} disabled={busy} onSubmit={onSubmitFields} />
+          ))}
+
+        {msg.kind === "needs_confirmation" &&
+          (msg.resolved ? (
+            <div className="inline-block rounded-xl border border-rule/70 bg-panel px-4 py-3">
+              <dl className="grid grid-cols-[auto_auto] gap-x-6 gap-y-1.5">
+                {msg.fields.map((f) => (
+                  <Fragment key={f.field}>
+                    <dt className="text-sm text-ink-soft">{f.label}</dt>
+                    <dd className="text-sm font-medium text-ink">{msg.resolved![f.field] ?? f.value}</dd>
+                  </Fragment>
+                ))}
+              </dl>
+            </div>
+          ) : (
+            <ConfirmFieldsForm
+              fields={msg.fields}
+              address={msg.address}
+              warnings={msg.warnings}
+              disabled={busy}
+              onSubmit={onSubmitConfirmation}
+            />
+          ))}
+
+        {msg.kind === "result" && <ResultView price={msg.price} policy={msg.policy} />}
+      </div>
+    </div>
+  );
+}
+
+function NeedsInputForm({
+  fields,
+  disabled,
+  onSubmit,
+}: {
+  fields: MissingField[];
+  disabled: boolean;
+  onSubmit: (answers: Record<string, string | number>) => void;
+}) {
+  const [answers, setAnswers] = useState<Record<string, string | number>>({});
+  const allAnswered = fields.every((f) => {
+    const v = answers[f.field];
+    return v !== undefined && v !== "";
+  });
+
+  return (
+    <div>
+      <p className="mb-3 text-ink-soft">A few more details, and I can work out a price:</p>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        {fields.map((f) => (
+          <label key={f.field} className="flex flex-col gap-1.5">
+            <span className="text-sm text-ink-soft">{f.label}</span>
+            {f.type === "select" ? (
+              <select
+                className="field"
+                value={(answers[f.field] as string) ?? ""}
+                onChange={(e) => setAnswers((a) => ({ ...a, [f.field]: e.target.value }))}
+              >
+                <option value="" disabled>
+                  Choose…
+                </option>
+                {f.options?.map((o) => (
+                  <option key={o} value={o}>
+                    {o}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type={f.type === "number" ? "number" : "text"}
+                className="field"
+                value={answers[f.field] ?? ""}
+                onChange={(e) => setAnswers((a) => ({ ...a, [f.field]: e.target.value }))}
+              />
+            )}
+          </label>
+        ))}
+      </div>
+      <button
+        onClick={() => onSubmit(answers)}
+        disabled={!allAnswered || disabled}
+        className="mt-4 h-11 rounded-full bg-teal px-5 text-sm font-medium text-white transition-[background-color,transform,opacity] duration-150 hover:bg-teal-ink active:scale-[0.97] disabled:opacity-40 disabled:active:scale-100"
+      >
+        Continue
+      </button>
+    </div>
+  );
+}
+
+function ConfirmFieldsForm({
+  fields,
+  address,
+  warnings,
+  disabled,
+  onSubmit,
+}: {
+  fields: ConfirmField[];
+  address?: string | null;
+  warnings?: string[];
+  disabled: boolean;
+  onSubmit: (answers: Record<string, string | number>) => void;
+}) {
+  const [answers, setAnswers] = useState<Record<string, string | number>>(() =>
+    Object.fromEntries(fields.map((f) => [f.field, f.value]))
+  );
+  const allFilled = fields.every((f) => {
+    const v = answers[f.field];
+    return v !== undefined && v !== "";
+  });
+
+  return (
+    <div>
+      <p className="mb-3 text-ink-soft">
+        Here&apos;s what I&apos;ve worked out{address ? ` for ${address}` : ""} - check it over, fix anything
+        that&apos;s off, then confirm:
+      </p>
+      {warnings && warnings.length > 0 && (
+        <div className="mb-3 flex flex-col gap-1">
+          {warnings.map((w) => (
+            <p key={w} className="text-sm text-ochre-ink">
+              {w}
+            </p>
+          ))}
+        </div>
+      )}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        {fields.map((f) => (
+          <label key={f.field} className="flex flex-col gap-1.5">
+            <span className="text-sm text-ink-soft">{f.label}</span>
+            {f.type === "select" ? (
+              <select
+                className="field"
+                value={(answers[f.field] as string) ?? ""}
+                onChange={(e) => setAnswers((a) => ({ ...a, [f.field]: e.target.value }))}
+              >
+                {f.options?.map((o) => (
+                  <option key={o} value={o}>
+                    {o}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type={f.type === "number" ? "number" : "text"}
+                className="field"
+                value={answers[f.field] ?? ""}
+                onChange={(e) => setAnswers((a) => ({ ...a, [f.field]: e.target.value }))}
+              />
+            )}
+          </label>
+        ))}
+      </div>
+      <button
+        onClick={() => onSubmit(answers)}
+        disabled={!allFilled || disabled}
+        className="mt-4 h-11 rounded-full bg-teal px-5 text-sm font-medium text-white transition-[background-color,transform,opacity] duration-150 hover:bg-teal-ink active:scale-[0.97] disabled:opacity-40 disabled:active:scale-100"
+      >
+        Confirm & get price
+      </button>
+    </div>
+  );
+}
+
+function ResultView({ price, policy }: { price?: AskResult["price"]; policy?: AskResult["policy"] }) {
+  return (
+    <div className="flex flex-col gap-5">
+      {price &&
+        (price.error ? (
+          <p className="text-error">{price.error}</p>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-baseline gap-3">
+              <span className="font-[family-name:var(--font-display)] text-4xl font-black tracking-[-0.03em] text-ochre sm:text-5xl sm:tracking-[-0.035em]">
+                {currency.format(price.estimated_price ?? 0)}
+              </span>
+              <span className="text-sm text-ink-soft">estimated resale price</span>
+            </div>
+            {price.price_low != null && price.price_high != null && (
+              <p className="text-sm text-ink-soft">
+                Likely range: {currency.format(price.price_low)} – {currency.format(price.price_high)}
+              </p>
+            )}
+            {price.verdict && <p className="text-sm text-ink-soft">Verdict: {price.verdict}</p>}
+            {price.warnings?.map((w) => (
+              <p key={w} className="text-sm text-ochre-ink">
+                {w}
+              </p>
+            ))}
+          </div>
+        ))}
+
+      {policy &&
+        (policy.error ? (
+          <p className="text-error">{policy.error}</p>
+        ) : (
+          <div>
+            {policy.source === "web" && (
+              <p className="mb-2 inline-block rounded-full border border-ochre/60 px-2.5 py-0.5 text-xs text-ochre-ink">
+                Not from HDB directly — from a general web search
+              </p>
+            )}
+            <p className="whitespace-pre-wrap leading-relaxed text-ink">{policy.answer}</p>
+            {policy.sources && policy.sources.length > 0 && (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <span className="text-xs text-ink-soft">
+                  {policy.source === "web" ? "Found on:" : "Source:"}
+                </span>
+                {policy.sources.map((s) =>
+                  s.url ? (
+                    <a
+                      key={s.title}
+                      href={s.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={s.title}
+                      className="max-w-[22ch] truncate rounded-full border border-rule px-2.5 py-0.5 text-xs text-teal-ink underline decoration-rule decoration-1 underline-offset-2 hover:border-teal/50 hover:decoration-teal"
+                    >
+                      {truncate(s.title)}
+                    </a>
+                  ) : (
+                    <span
+                      key={s.title}
+                      title={s.title}
+                      className="max-w-[22ch] truncate rounded-full border border-rule px-2.5 py-0.5 text-xs text-ink-soft"
+                    >
+                      {truncate(s.title)}
+                    </span>
+                  )
+                )}
+              </div>
+            )}
+          </div>
+        ))}
+    </div>
+  );
+}

@@ -1,0 +1,185 @@
+[
+  {
+    "id": "hfe-001",
+    "question": "When do I need an HFE letter before buying a resale flat?",
+    "expected_sources": ["HFE Letter Application Process"]
+  },
+  {
+    "id": "hfe-002",
+    "question": "What is the process to apply for an HFE letter?",
+    "expected_sources": ["HFE Letter Application Process"]
+  },
+  {
+    "id": "hfe-003",
+    "question": "What happens if my HFE letter expires before I find a flat?",
+    "expected_sources": ["HFE Letter Application Process"]
+  },
+  {
+    "id": "singles-001",
+    "question": "What are the eligibility conditions for a single person to buy an HDB resale flat?",
+    "expected_sources": ["Singles"]
+  },
+  {
+    "id": "singles-002",
+    "question": "What is the minimum age for a single Singapore citizen to buy an HDB resale flat on their own?",
+    "expected_sources": ["Singles"]
+  },
+  {
+    "id": "singles-grant-001",
+    "question": "What CPF housing grant can a single person get when buying a resale flat?",
+    "expected_sources": ["CPF Housing Grant for Singles Buying Resale Flats"]
+  },
+  {
+    "id": "singles-grant-002",
+    "question": "Is there an income ceiling for singles to qualify for the CPF housing grant on a resale flat?",
+    "expected_sources": ["CPF Housing Grant for Singles Buying Resale Flats"]
+  },
+  {
+    "id": "couples-001",
+    "question": "What are the eligibility schemes for couples and families buying an HDB flat?",
+    "expected_sources": ["Couples and Families"]
+  },
+  {
+    "id": "couples-002",
+    "question": "What is the Multi-Generation Priority Scheme for buying a flat near my parents?",
+    "expected_sources": ["Couples and Families"]
+  },
+  {
+    "id": "family-grant-001",
+    "question": "What is the Family Grant amount for a family buying a resale flat?",
+    "expected_sources": ["CPF Housing Grants for Families Buying Resale Flats"]
+  },
+  {
+    "id": "cond-001",
+    "question": "What conditions must I meet after buying a new HDB flat, such as the minimum occupation period?",
+    "expected_sources": ["Conditions After Buying a New Flat"]
+  },
+  {
+    "id": "cond-002",
+    "question": "Can I rent out my new HDB flat right after collecting the keys?",
+    "expected_sources": ["Conditions After Buying a New Flat"]
+  },
+  {
+    "id": "cond-003",
+    "question": "What happens if I sell my flat before the Minimum Occupation Period is over?",
+    "expected_sources": ["Conditions After Buying a New Flat"]
+  },
+  {
+    "id": "manage-001",
+    "question": "What steps are involved in managing a resale flat purchase after the option to purchase is exercised?",
+    "expected_sources": ["Managing the Resale Flat Purchase"]
+  },
+  {
+    "id": "manage-002",
+    "question": "What do I need to handle regarding the existing tenancy when buying a resale flat?",
+    "expected_sources": ["Managing the Resale Flat Purchase"]
+  },
+  {
+    "id": "manage-003",
+    "question": "What is included in the resale checklist after the option to purchase is granted?",
+    "expected_sources": ["Managing the Resale Flat Purchase"]
+  },
+  {
+    "id": "process-001",
+    "question": "What is the overall process for buying a resale HDB flat, from start to finish?",
+    "expected_sources": ["Process for Buying a Resale Flat"]
+  },
+  {
+    "id": "process-002",
+    "question": "What is the first step when buying a resale flat?",
+    "expected_sources": ["Process for Buying a Resale Flat"]
+  },
+  {
+    "id": "process-003",
+    "question": "How long does the resale flat purchase process typically take?",
+    "expected_sources": ["Process for Buying a Resale Flat"]
+  },
+  {
+    "id": "mode-001",
+    "question": "What are the financing options available when buying a resale flat?",
+    "expected_sources": ["Mode of Financing for a Resale Flat"]
+  },
+  {
+    "id": "mode-002",
+    "question": "Can I use my CPF savings to finance a resale flat purchase?",
+    "expected_sources": ["Mode of Financing for a Resale Flat"]
+  },
+  {
+    "id": "mode-003",
+    "question": "What is the difference between paying in cash and using CPF for a resale flat's down payment?",
+    "expected_sources": ["Mode of Financing for a Resale Flat"]
+  },
+  {
+    "id": "loanhdb-001",
+    "question": "What are the requirements for taking an HDB concessionary housing loan?",
+    "expected_sources": ["Housing Loan from HDB"]
+  },
+  {
+    "id": "loanhdb-002",
+    "question": "What is the interest rate on an HDB housing loan?",
+    "expected_sources": ["Housing Loan from HDB"]
+  },
+  {
+    "id": "loanhdb-003",
+    "question": "Can I take an HDB loan to buy a resale flat if I already have an outstanding housing loan?",
+    "expected_sources": ["Housing Loan from HDB"]
+  },
+  {
+    "id": "loanbank-001",
+    "question": "What should I know about taking a bank loan instead of an HDB loan for a resale flat?",
+    "expected_sources": ["Housing Loan from Financial Institutions"]
+  },
+  {
+    "id": "loanbank-002",
+    "question": "What is the loan-to-value limit for a bank loan on an HDB resale flat?",
+    "expected_sources": ["Housing Loan from Financial Institutions"]
+  },
+  {
+    "id": "loanbank-003",
+    "question": "Does the Mortgage Servicing Ratio apply to bank loans for HDB flats?",
+    "expected_sources": ["Housing Loan from Financial Institutions"]
+  },
+  {
+    "id": "multi-001",
+    "question": "Should I take a bank loan or an HDB loan for my resale flat, and how do I decide between them?",
+    "expected_sources": ["Housing Loan from HDB", "Housing Loan from Financial Institutions"]
+  },
+  {
+    "id": "multi-002",
+    "question": "What grants and schemes are available for couples and families buying a resale flat?",
+    "expected_sources": ["Couples and Families", "CPF Housing Grants for Families Buying Resale Flats"]
+  },
+  {
+    "id": "multi-003",
+    "question": "What is the step-by-step process for buying a resale flat, including the HFE letter and financing steps?",
+    "expected_sources": ["Process for Buying a Resale Flat", "HFE Letter Application Process", "Mode of Financing for a Resale Flat"]
+  },
+  {
+    "id": "multi-004",
+    "question": "What are the eligibility and grant differences between singles and couples buying a resale flat?",
+    "expected_sources": [
+      "Singles",
+      "CPF Housing Grant for Singles Buying Resale Flats",
+      "Couples and Families",
+      "CPF Housing Grants for Families Buying Resale Flats"
+    ]
+  },
+  {
+    "id": "unans-001",
+    "question": "What is the public holiday schedule in Singapore for 2026?",
+    "expected_sources": [],
+    "notes": "Unrelated to HDB housing policy - should trigger the web-fallback path, not a fabricated HDB-sourced answer."
+  },
+  {
+    "id": "unans-002",
+    "question": "How much does a Certificate of Entitlement (COE) for a car cost in Singapore right now?",
+    "expected_sources": [],
+    "notes": "Unrelated to HDB housing policy - should trigger the web-fallback path."
+  },
+  {
+    "id": "unans-003",
+    "question": "What is the current resale price for a 4-room flat in Tampines?",
+    "expected_sources": [],
+    "notes": "Price data lives in the separate ML price-prediction feature, not these policy docs - the RAG pipeline alone should not answer this from app/data/hdb_docs/."
+  }
+]

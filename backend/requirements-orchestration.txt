@@ -1,0 +1,8 @@
+# Installed for the LangGraph orchestration phase.
+-r requirements.txt
+-r requirements-ml.txt
+-r requirements-rag.txt
+langgraph
+# SQLite-backed checkpointer: orchestration state must survive a process
+# restart while a thread is paused at an interrupt() (see app/orchestration/graph.py).
+langgraph-checkpoint-sqlite

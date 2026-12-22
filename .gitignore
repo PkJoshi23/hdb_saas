@@ -1,0 +1,30 @@
+# Node / Next.js
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+
+# Python
+backend/.venv/
+backend/__pycache__/
+backend/**/__pycache__/
+*.pyc
+
+# Data / secrets
+backend/app/data/model/*.pkl
+backend/app/data/index/*
+backend/app/data/cache/*
+backend/app/data/eval/results/*
+backend/app/data/sessions/*
+backend/.env
+.env
+.env.local
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Local Claude Code session/tooling state (machine-specific, not project config)
+.claude/scheduled_tasks.lock
+
+# Runtime logs
+backend/uvicorn.log
