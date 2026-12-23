@@ -16,6 +16,8 @@ import {
   type HistoryMessage,
   type MissingField,
 } from "@/lib/api";
+import ReactMarkdown, { type Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
 
 const EXAMPLES = [
   "How much is my Sembawang flat worth?",
@@ -603,22 +605,37 @@ function ConfirmFieldsForm({
   );
 }
 
-// The policy answer is written as plain-text bullet points ("\u2022 " per line) rather
-// than markdown, matching how the backend prompts for it - split those into a real list
-// instead of one run-on paragraph. Any answer that isn't bulleted (e.g. the "couldn't
-// find anything" fallback) renders as plain text, unchanged.
+const MARKDOWN_COMPONENTS: Components = {
+  p: ({ children }) => <p className="leading-relaxed text-ink">{children}</p>,
+  ul: ({ children }) => <ul className="list-disc space-y-1.5 pl-5 leading-relaxed text-ink">{children}</ul>,
+  ol: ({ children }) => <ol className="list-decimal space-y-1.5 pl-5 leading-relaxed text-ink">{children}</ol>,
+  li: ({ children }) => <li>{children}</li>,
+  strong: ({ children }) => <strong className="font-semibold text-ink">{children}</strong>,
+  a: ({ href, children }) => (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="text-teal-ink underline decoration-rule decoration-1 underline-offset-2 hover:decoration-teal"
+    >
+      {children}
+    </a>
+  ),
+};
+
+// The backend's prompt asks for plain-text bullets ("\u2022 " per line, no other markdown) and
+// strips markdown artifacts server-side, but wording can still drift - a line that doesn't start
+// with "\u2022 ", a mix of bullets and a trailing sentence, etc. Converting "\u2022 " to a real
+// markdown bullet and rendering it properly handles all of that instead of an all-or-nothing
+// sniff, and it's already correct if the backend ever starts sending real markdown.
 function PolicyAnswer({ text }: { text: string }) {
-  const lines = text.split("\n").filter((l) => l.trim() !== "");
-  const isBulleted = lines.length > 0 && lines.every((l) => l.trimStart().startsWith("\u2022"));
-  if (!isBulleted) {
-    return <p className="whitespace-pre-wrap leading-relaxed text-ink">{text}</p>;
-  }
+  const asMarkdown = text.replace(/^([ \t]*)\u2022[ \t]+/gm, "$1- ");
   return (
-    <ul className="list-disc space-y-1.5 pl-5 leading-relaxed text-ink">
-      {lines.map((l, i) => (
-        <li key={i}>{l.trimStart().replace(/^\u2022\s*/, "")}</li>
-      ))}
-    </ul>
+    <div className="flex flex-col gap-3 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
+        {asMarkdown}
+      </ReactMarkdown>
+    </div>
   );
 }
 
@@ -660,7 +677,7 @@ function ResultView({ price, policy }: { price?: AskResult["price"]; policy?: As
                 Not from HDB directly — from a general web search
               </p>
             )}
-            <PolicyAnswer text={policy.answer} />
+            <PolicyAnswer text={policy.answer ?? ""} />
             {policy.sources && policy.sources.length > 0 && (
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <span className="text-xs text-ink-soft">
