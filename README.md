@@ -212,30 +212,3 @@ Set the backend URL in `frontend/.env.local`:
 NEXT_PUBLIC_API_URL=http://localhost:8000
 ```
 
-## Status
-
-- [x] Repo scaffold (frontend + backend skeleton)
-- [x] ML serving: `app/ml/predictor.py` wraps the real `hdb_price_model.pkl` (LightGBM,
-      trained in Databricks) - takes `postal_code` + `flat_type` + `storey`, looks up the
-      block from the model's own postal-code table, fills in any missing optional fields
-      (`floor_area_sqm`, `remaining_lease`, `flat_model`) from that block, and falls back to
-      the nearest block (<=500m) with a warning when the postal code wasn't in the training
-      data - geocoding that postal code itself via OneMap's Search API (`app/ml/onemap.py`)
-      unless lat/long were already given. See the standalone reference script at
-      `predict_price.py` (repo root) for the same logic with more usage examples.
-- [x] RAG ingestion: Docling -> whitespace-normalized chunks -> embeddings -> local FAISS index (run `backend/scripts/build_index.py` after changing `app/data/hdb_docs/`)
-- [x] RAG query: retrieval + LLM generation (Gemini/Groq/DeepSeek fallback), verified against real HDB docs
-- [x] Web-search fallback: DuckDuckGo (`ddgs`, free/no-signup) used when the model's own
-      structured self-assessment says the HDB docs don't answer the question; labeled
-      distinctly in the UI. If `ddgs` turns out unreliable in practice, swap in Tavily's
-      free tier instead.
-- [x] Frontend UI ("Flat Check"): multi-turn chat, verified end-to-end in-browser against the real backend
-- [x] Hybrid orchestration: LangGraph routes one question to either or both tools and pauses
-      (via `interrupt()`) to collect any missing price-estimator fields, verified for
-      policy-only, price-only (complete and missing-fields), and hybrid questions
-- [x] Conversational memory: classify step reads the chat history, so follow-ups ("what about
-      Yishun instead?") reuse fields already given instead of re-asking for them, verified
-      end-to-end in-browser across multi-turn conversations
-- [x] Request hardening: shared API key on quota-consuming endpoints, per-IP rate limiting,
-      structured per-request JSON logging, atomic answer-cache writes, index load caching and
-      incremental re-ingestion (see `spec/` for the audit findings and design notes behind each)
