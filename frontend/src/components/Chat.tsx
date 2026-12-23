@@ -86,11 +86,6 @@ export function Chat() {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
-  // The policy answer can arrive early, alongside a needs_confirmation step (it runs in
-  // parallel with price confirmation) - the backend still carries it in its final "done"
-  // response too, since it's just persisted state, so track which sessions already showed it
-  // to avoid displaying the same answer twice.
-  const policyShownFor = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -109,8 +104,11 @@ export function Chat() {
         },
       ]);
     } else if (res.status === "needs_confirmation") {
-      // The policy answer runs in parallel with the price confirmation, so it can already be
-      // in - show it now rather than holding it until the user confirms their flat's details.
+      // The policy answer can already be in here (it runs in parallel with price
+      // confirmation), but it's deliberately not shown yet - the final "done" response
+      // below carries the same policy_result again, so showing it there instead lets the
+      // price display first, with the policy answer right after it, rather than the policy
+      // answer appearing out of order before the user has even confirmed their flat's details.
       setMessages((m) => [
         ...m,
         {
@@ -122,17 +120,10 @@ export function Chat() {
           address: res.confirm_fields?.address,
           warnings: res.confirm_fields?.warnings,
         },
-        ...(res.policy ? [{ id: newId(), role: "assistant" as const, kind: "result" as const, policy: res.policy }] : []),
       ]);
-      if (res.policy) {
-        policyShownFor.current.add(res.session_id);
-        setApiHistory((h) => [...h, { role: "assistant", content: summarize({ ...res, price: undefined }) }]);
-      }
     } else {
-      const alreadyShownPolicy = policyShownFor.current.has(res.session_id);
-      const policy = alreadyShownPolicy ? undefined : res.policy;
-      setMessages((m) => [...m, { id: newId(), role: "assistant", kind: "result", price: res.price, policy }]);
-      setApiHistory((h) => [...h, { role: "assistant", content: summarize({ ...res, policy }) }]);
+      setMessages((m) => [...m, { id: newId(), role: "assistant", kind: "result", price: res.price, policy: res.policy }]);
+      setApiHistory((h) => [...h, { role: "assistant", content: summarize(res) }]);
     }
   }
 
@@ -580,6 +571,25 @@ function ConfirmFieldsForm({
   );
 }
 
+// The policy answer is written as plain-text bullet points ("\u2022 " per line) rather
+// than markdown, matching how the backend prompts for it - split those into a real list
+// instead of one run-on paragraph. Any answer that isn't bulleted (e.g. the "couldn't
+// find anything" fallback) renders as plain text, unchanged.
+function PolicyAnswer({ text }: { text: string }) {
+  const lines = text.split("\n").filter((l) => l.trim() !== "");
+  const isBulleted = lines.length > 0 && lines.every((l) => l.trimStart().startsWith("\u2022"));
+  if (!isBulleted) {
+    return <p className="whitespace-pre-wrap leading-relaxed text-ink">{text}</p>;
+  }
+  return (
+    <ul className="list-disc space-y-1.5 pl-5 leading-relaxed text-ink">
+      {lines.map((l, i) => (
+        <li key={i}>{l.trimStart().replace(/^\u2022\s*/, "")}</li>
+      ))}
+    </ul>
+  );
+}
+
 function ResultView({ price, policy }: { price?: AskResult["price"]; policy?: AskResult["policy"] }) {
   return (
     <div className="flex flex-col gap-5">
@@ -618,7 +628,7 @@ function ResultView({ price, policy }: { price?: AskResult["price"]; policy?: As
                 Not from HDB directly — from a general web search
               </p>
             )}
-            <p className="whitespace-pre-wrap leading-relaxed text-ink">{policy.answer}</p>
+            <PolicyAnswer text={policy.answer} />
             {policy.sources && policy.sources.length > 0 && (
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <span className="text-xs text-ink-soft">

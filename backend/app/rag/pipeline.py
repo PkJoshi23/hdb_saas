@@ -519,10 +519,14 @@ SYSTEM_PROMPT = (
     "and that it doesn't specify that detail, rather than asserting one. "
     "Never state a specific name, order, or figure as if the context "
     "confirms it unless the context actually says that. Otherwise set \"answered\" "
-    "to true and write the answer in plain prose with no markdown formatting "
-    "(no asterisks, headings, or bracketed citations) and no acronym "
-    "expansions unless the expansion appears verbatim in the context - this "
-    "is shown as plain text, and sources are displayed separately."
+    "to true and write the answer as a short list of points, not a paragraph: "
+    "one idea per line, each line starting with \"\u2022 \" (a bullet character "
+    "then a space), with no other markdown formatting (no asterisks, headings, "
+    "or bracketed citations) and no acronym expansions unless the expansion "
+    "appears verbatim in the context. Use as few points as the question needs "
+    "- often 2 to 5 - not one point per sentence of context. This is shown as "
+    "plain text with line breaks preserved, and sources are displayed "
+    "separately."
 )
 
 WEB_SYSTEM_PROMPT = (
@@ -531,8 +535,10 @@ WEB_SYSTEM_PROMPT = (
     "so you're given general web search results instead. Answer using ONLY "
     "those results; if they don't answer the question either, say so rather "
     "than guessing. Make clear this isn't official HDB information and that "
-    "the user should confirm it on HDB's own website. Write in plain prose "
-    "with no markdown formatting (no asterisks, headings, or bracketed "
+    "the user should confirm it on HDB's own website. Write the answer as a "
+    "short list of points, not a paragraph: one idea per line, each line "
+    "starting with \"\u2022 \" (a bullet character then a space), with no "
+    "other markdown formatting (no asterisks, headings, or bracketed "
     "citations) - sources are displayed separately."
 )
 
