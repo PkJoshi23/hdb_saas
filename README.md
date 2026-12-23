@@ -4,6 +4,15 @@ A hybrid ML + RAG platform for HDB (Singapore public housing) resale flats, aske
 free-text question in a chat window — "what's a 4-room in Yishun worth?" or "what grants
 can I claim?" both just work, and so does asking both at once.
 
+## Demo
+
+<video src="docs/media/demo.mp4" poster="docs/media/demo-poster.jpg" controls width="720">
+  Your browser doesn't support inline video — download it directly: docs/media/demo.mp4
+</video>
+
+*(33s walkthrough: a natural-language question, the missing-field interrupt, the pre-filled
+confirmation step, the price + source-cited policy answer, and the architecture behind it.)*
+
 ## Project description
 
 ### What it does
