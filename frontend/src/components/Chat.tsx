@@ -85,10 +85,28 @@ export function Chat() {
   const [apiHistory, setApiHistory] = useState<HistoryMessage[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  // Only auto-scroll when the user hasn't deliberately scrolled up to re-read something -
+  // otherwise a new message or a busy-state change would yank them back down mid-read.
+  const stickToBottom = useRef(true);
+
+  function scrollToBottom(behavior: ScrollBehavior = "smooth") {
+    bottomRef.current?.scrollIntoView({ behavior, block: "end" });
+    setShowJumpToLatest(false);
+  }
+
+  function handleScroll() {
+    const el = scrollRef.current;
+    if (!el) return;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    stickToBottom.current = atBottom;
+    setShowJumpToLatest(!atBottom);
+  }
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    if (stickToBottom.current) scrollToBottom();
   }, [messages, busy]);
 
   function applyResult(res: AskResult) {
@@ -160,11 +178,15 @@ export function Chat() {
     answers: Record<string, string | number>
   ) {
     setBusy(true);
-    const answeredText = msg.fields.map((f) => `${f.label}: ${answers[f.field]}`).join(", ");
-    setMessages((m) => m.map((x) => (x.id === msg.id ? { ...x, resolved: answers } : x)));
-    setApiHistory((h) => [...h, { role: "user", content: answeredText }]);
     try {
-      applyResult(await resumeAsk(msg.sessionId, answers));
+      const result = await resumeAsk(msg.sessionId, answers);
+      // Only lock the form in once the backend actually accepted the answers - locking
+      // it in before the request succeeds would leave the user stuck on a failed submit
+      // with no way to see or fix what they entered.
+      const answeredText = msg.fields.map((f) => `${f.label}: ${answers[f.field]}`).join(", ");
+      setMessages((m) => m.map((x) => (x.id === msg.id ? { ...x, resolved: answers } : x)));
+      setApiHistory((h) => [...h, { role: "user", content: answeredText }]);
+      applyResult(result);
     } catch (err) {
       applyError(err);
     } finally {
@@ -177,11 +199,12 @@ export function Chat() {
     answers: Record<string, string | number>
   ) {
     setBusy(true);
-    const confirmedText = msg.fields.map((f) => `${f.label}: ${answers[f.field] ?? f.value}`).join(", ");
-    setMessages((m) => m.map((x) => (x.id === msg.id ? { ...x, resolved: answers } : x)));
-    setApiHistory((h) => [...h, { role: "user", content: `Confirmed: ${confirmedText}` }]);
     try {
-      applyResult(await resumeAsk(msg.sessionId, answers));
+      const result = await resumeAsk(msg.sessionId, answers);
+      const confirmedText = msg.fields.map((f) => `${f.label}: ${answers[f.field] ?? f.value}`).join(", ");
+      setMessages((m) => m.map((x) => (x.id === msg.id ? { ...x, resolved: answers } : x)));
+      setApiHistory((h) => [...h, { role: "user", content: `Confirmed: ${confirmedText}` }]);
+      applyResult(result);
     } catch (err) {
       applyError(err);
     } finally {
@@ -228,7 +251,7 @@ export function Chat() {
     </div>
   ) : (
     <div className="animate-rise-in flex min-h-0 flex-1 flex-col">
-      <div className="scroll-hidden min-h-0 flex-1 overflow-y-auto">
+      <div ref={scrollRef} onScroll={handleScroll} className="scroll-hidden min-h-0 flex-1 overflow-y-auto">
         <div className="sticky top-0 z-10 flex justify-end bg-concrete/85 px-6 py-2 backdrop-blur-sm">
           <button
             onClick={startOver}
@@ -258,6 +281,15 @@ export function Chat() {
 
       <div className="relative shrink-0">
         <div className="pointer-events-none absolute inset-x-0 -top-6 h-6 bg-gradient-to-t from-concrete to-transparent" />
+        {showJumpToLatest && (
+          <button
+            onClick={() => scrollToBottom()}
+            className="absolute -top-12 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-rule/70 bg-panel px-3.5 py-2 text-xs font-medium text-ink-soft shadow-sm transition-[background-color,color,transform] duration-150 hover:text-ink active:scale-95"
+          >
+            <ArrowUpIcon className="rotate-180" width={11} height={11} />
+            New messages
+          </button>
+        )}
         <div className="px-6 pb-5 pt-2">
           <Composer
             value={input}
@@ -338,9 +370,9 @@ function Composer({
   );
 }
 
-function ArrowUpIcon() {
+function ArrowUpIcon({ width = 17, height = 17, className }: { width?: number; height?: number; className?: string }) {
   return (
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+    <svg width={width} height={height} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className={className}>
       <path d="M12 19V5M5 12l7-7 7 7" />
     </svg>
   );
