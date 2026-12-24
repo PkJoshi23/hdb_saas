@@ -78,6 +78,54 @@ def _clean_lease(text) -> int:
     return int(match[1])
 
 
+# Which of the model's 15 input features are meaningful to show a user as a "driver" of
+# their price, and how to describe each one's own value. hdb_lat/hdb_long (raw
+# coordinates) and resale_month/resale_year (a calendar index) are real model inputs but
+# not something a user can read as a reason - deliberately excluded even if LightGBM finds
+# them to contribute.
+EXPLAINABLE_FEATURES = {
+    "flat_type": lambda v: f"the flat type ({str(v).title()})",
+    "flat_model": lambda v: f"the flat model ({str(v).title()})",
+    "floor_area_sqm": lambda v: f"the floor area ({float(v):.0f} sqm)",
+    "storey_range": lambda v: f"the floor ({str(v).replace(' TO ', '-')})",
+    "remaining_lease_years": lambda v: f"the remaining lease ({float(v):.0f} years)",
+    "town": lambda v: f"the town ({str(v).title()})",
+    "onemap_bus_count_100m": lambda v: f"bus stops nearby ({float(v):.0f} within 100m)",
+    "onemap_bus_count_300m": lambda v: f"bus stops nearby ({float(v):.0f} within 300m)",
+    "onemap_mrt_count_500m": lambda v: f"MRT stations nearby ({float(v):.0f} within 500m)",
+    "onemap_mrt_count_1km": lambda v: f"MRT stations nearby ({float(v):.0f} within 1km)",
+    "overall_accessibility_score": lambda v: "overall transport accessibility",
+}
+
+
+def _top_price_drivers(features: list[str], values: dict, contrib_row, top_n: int = 3) -> list[dict]:
+    """The top `top_n` features (by absolute dollar impact) behind a price, from a
+    LightGBM pred_contrib row for the same input `finalize()` just priced normally.
+
+    Each feature's dollar figure is independent and approximate - pred_contrib's
+    contributions are additive in log-space (the model predicts log(price)), not dollars,
+    so a single feature's impact is computed as exp(bias + its own contribution) -
+    exp(bias) against the contribution row's own bias/expected-value term. These
+    per-feature deltas are each a reasonable "how much did this alone move the price"
+    estimate, but - because exp() is nonlinear - they don't sum exactly to the total price
+    swing the way a plain cost breakdown would. Only EXPLAINABLE_FEATURES are considered;
+    everything else in `features` (raw lat/long, the resale month/year index) is skipped
+    even if it has a large contribution, since it isn't something a user can read as a
+    reason for the price.
+    """
+    bias = float(contrib_row[-1])
+    base_price = math.exp(bias)
+    drivers = []
+    for name, contrib in zip(features, contrib_row[:-1]):
+        label_fn = EXPLAINABLE_FEATURES.get(name)
+        if label_fn is None:
+            continue
+        approx_impact = math.exp(bias + float(contrib)) - base_price
+        drivers.append({"feature": name, "label": label_fn(values[name]), "approx_impact": round(approx_impact)})
+    drivers.sort(key=lambda d: abs(d["approx_impact"]), reverse=True)
+    return drivers[:top_n]
+
+
 def _distance_m(lat1, lon1, lat2, lon2) -> float:
     lat1, lon1, lat2, lon2 = map(math.radians, (lat1, lon1, lat2, lon2))
     a = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
@@ -320,7 +368,13 @@ class PricePredictor:
         # The model wants numbers in a fixed order; text becomes its position in the saved list
         row = [float(model["categories"][name].index(values[name]) if name in model["categories"] else values[name])
                for name in model["features"]]
-        price = math.exp(model["model"].predict(np.array([row]))[0])  # the model learned the log of the price
+        X = np.array([row])
+        price = math.exp(model["model"].predict(X)[0])  # the model learned the log of the price
+        # A second, essentially free call on the same row - see _top_price_drivers for why this
+        # doesn't just reuse the normal predict() above (keeps the headline price's code path
+        # untouched rather than deriving it from the contribution sum).
+        contrib_row = model["model"].predict(X, pred_contrib=True)[0]
+        price_drivers = _top_price_drivers(model["features"], values, contrib_row)
 
         low, high = model["price_range"].get(flat_type, model["price_range"]["ALL"])
         result = {
@@ -329,7 +383,7 @@ class PricePredictor:
             "address": resolved.get("address"), "town": town, "flat_type": flat_type,
             "flat_model": flat_model, "floor_area_sqm": area, "storey_range": storey_range, "remaining_lease_years": lease,
             "latitude": lat, "longitude": lon, "nearby": counts,
-            "warnings": resolved.get("warnings", []),
+            "warnings": resolved.get("warnings", []), "price_drivers": price_drivers,
         }
         asking_price = resolved.get("asking_price")
         if asking_price is not None:

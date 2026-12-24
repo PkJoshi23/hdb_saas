@@ -23,12 +23,19 @@ export type Source = {
   url?: string | null;
 };
 
+export type PriceDriver = {
+  feature: string;
+  label: string;
+  approx_impact: number;
+};
+
 export type PriceResult = {
   estimated_price?: number;
   price_low?: number;
   price_high?: number;
   warnings?: string[];
   verdict?: "good deal" | "fair" | "overpriced";
+  price_drivers?: PriceDriver[];
   error?: string;
 };
 

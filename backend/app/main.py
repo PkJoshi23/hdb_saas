@@ -143,6 +143,12 @@ class PricePredictRequest(BaseModel):
     asking_price: float | None = None
 
 
+class PriceDriver(BaseModel):
+    feature: str
+    label: str
+    approx_impact: float
+
+
 class PricePredictResponse(BaseModel):
     estimated_price: float
     price_low: float
@@ -159,6 +165,7 @@ class PricePredictResponse(BaseModel):
     nearby: dict[str, int]
     warnings: list[str] = []
     verdict: str | None = None
+    price_drivers: list[PriceDriver] = []
 
 
 @app.post("/predict-price", response_model=PricePredictResponse, dependencies=[Depends(require_api_key)])

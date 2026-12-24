@@ -15,6 +15,7 @@ import {
   type ConfirmField,
   type HistoryMessage,
   type MissingField,
+  type PriceDriver,
   type Source,
 } from "@/lib/api";
 import ReactMarkdown, { type Components } from "react-markdown";
@@ -514,6 +515,7 @@ function NeedsInputForm({
               <input
                 type={f.type === "number" ? "number" : "text"}
                 className="field"
+                placeholder={f.field === "floor_area_sqm" ? "e.g. 90 (20-400 sqm)" : undefined}
                 value={answers[f.field] ?? ""}
                 onChange={(e) => setAnswers((a) => ({ ...a, [f.field]: e.target.value }))}
               />
@@ -588,6 +590,7 @@ function ConfirmFieldsForm({
               <input
                 type={f.type === "number" ? "number" : "text"}
                 className="field"
+                placeholder={f.field === "floor_area_sqm" ? "e.g. 90 (20-400 sqm)" : undefined}
                 value={answers[f.field] ?? ""}
                 onChange={(e) => setAnswers((a) => ({ ...a, [f.field]: e.target.value }))}
               />
@@ -694,6 +697,49 @@ function ExternalLinkIcon() {
   );
 }
 
+// Plain string templating, not an LLM - the numbers are already final by the time this
+// runs, so this only has to phrase them, never compute or guess one. "higher/lower than
+// typical" (not "than average for the town") because the model's baseline isn't actually
+// computed per-town - claiming that would be a more specific claim than the numbers support.
+function joinWithAnd(parts: string[]): string {
+  if (parts.length <= 1) return parts.join("");
+  if (parts.length === 2) return `${parts[0]} and ${parts[1]}`;
+  return `${parts.slice(0, -1).join(", ")}, and ${parts[parts.length - 1]}`;
+}
+
+function formatK(amount: number): string {
+  return `$${Math.round(Math.abs(amount) / 1000)}k`;
+}
+
+function buildPriceExplanation(drivers: PriceDriver[], estimatedPrice: number): string {
+  const positives = drivers.filter((d) => d.approx_impact > 0);
+  const negatives = drivers.filter((d) => d.approx_impact < 0);
+  if (positives.length === 0 && negatives.length === 0) return "";
+
+  const sumOf = (ds: PriceDriver[]) => ds.reduce((s, d) => s + d.approx_impact, 0);
+  const labelsOf = (ds: PriceDriver[]) => joinWithAnd(ds.map((d) => d.label));
+
+  const clauses: string[] = [];
+  if (positives.length > 0) {
+    clauses.push(`+${formatK(sumOf(positives))} higher than typical due to ${labelsOf(positives)}`);
+  }
+  if (negatives.length > 0) {
+    clauses.push(
+      positives.length > 0
+        ? `offset by -${formatK(sumOf(negatives))} for ${labelsOf(negatives)}`
+        : `-${formatK(sumOf(negatives))} lower than typical due to ${labelsOf(negatives)}`
+    );
+  }
+
+  return `Predicted at ${formatK(estimatedPrice)}. This is ${clauses.join(", ")} (approximate, not an exact breakdown).`;
+}
+
+function PriceDrivers({ drivers, estimatedPrice }: { drivers: PriceDriver[]; estimatedPrice: number }) {
+  const explanation = buildPriceExplanation(drivers, estimatedPrice);
+  if (!explanation) return null;
+  return <p className="mt-1 text-sm text-ink-soft">{explanation}</p>;
+}
+
 function ResultView({ price, policy }: { price?: AskResult["price"]; policy?: AskResult["policy"] }) {
   return (
     <div className="flex flex-col gap-5">
@@ -719,6 +765,9 @@ function ResultView({ price, policy }: { price?: AskResult["price"]; policy?: As
                 {w}
               </p>
             ))}
+            {price.price_drivers && price.price_drivers.length > 0 && (
+              <PriceDrivers drivers={price.price_drivers} estimatedPrice={price.estimated_price ?? 0} />
+            )}
           </div>
         ))}
 
