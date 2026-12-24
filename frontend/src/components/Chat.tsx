@@ -15,6 +15,7 @@ import {
   type ConfirmField,
   type HistoryMessage,
   type MissingField,
+  type Source,
 } from "@/lib/api";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -639,6 +640,60 @@ function PolicyAnswer({ text }: { text: string }) {
   );
 }
 
+const VISIBLE_SOURCES = 4;
+
+function SourcesList({ sources, label }: { sources: Source[]; label: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const shown = expanded ? sources : sources.slice(0, VISIBLE_SOURCES);
+  const hiddenCount = sources.length - shown.length;
+
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2">
+      <span className="text-xs text-ink-soft">{label}</span>
+      {shown.map((s) =>
+        s.url ? (
+          <a
+            key={s.title}
+            href={s.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={s.title}
+            className="inline-flex max-w-[22ch] items-center gap-1 truncate rounded-full border border-rule px-2.5 py-0.5 text-xs text-teal-ink underline decoration-rule decoration-1 underline-offset-2 transition-colors duration-150 hover:border-teal/50 hover:decoration-teal"
+          >
+            <span className="truncate">{truncate(s.title)}</span>
+            <ExternalLinkIcon />
+          </a>
+        ) : (
+          <span
+            key={s.title}
+            title={s.title}
+            className="max-w-[22ch] truncate rounded-full border border-rule px-2.5 py-0.5 text-xs text-ink-soft"
+          >
+            {truncate(s.title)}
+          </span>
+        )
+      )}
+      {hiddenCount > 0 && (
+        <button
+          onClick={() => setExpanded(true)}
+          className="rounded-full border border-transparent px-2.5 py-0.5 text-xs text-ink-soft underline decoration-rule decoration-1 underline-offset-2 transition-colors duration-150 hover:text-ink hover:decoration-ink-soft"
+        >
+          +{hiddenCount} more
+        </button>
+      )}
+    </div>
+  );
+}
+
+function ExternalLinkIcon() {
+  return (
+    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 opacity-70">
+      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+      <path d="M15 3h6v6M10 14 21 3" />
+    </svg>
+  );
+}
+
 function ResultView({ price, policy }: { price?: AskResult["price"]; policy?: AskResult["policy"] }) {
   return (
     <div className="flex flex-col gap-5">
@@ -679,33 +734,7 @@ function ResultView({ price, policy }: { price?: AskResult["price"]; policy?: As
             )}
             <PolicyAnswer text={policy.answer ?? ""} />
             {policy.sources && policy.sources.length > 0 && (
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <span className="text-xs text-ink-soft">
-                  {policy.source === "web" ? "Found on:" : "Source:"}
-                </span>
-                {policy.sources.map((s) =>
-                  s.url ? (
-                    <a
-                      key={s.title}
-                      href={s.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      title={s.title}
-                      className="max-w-[22ch] truncate rounded-full border border-rule px-2.5 py-0.5 text-xs text-teal-ink underline decoration-rule decoration-1 underline-offset-2 hover:border-teal/50 hover:decoration-teal"
-                    >
-                      {truncate(s.title)}
-                    </a>
-                  ) : (
-                    <span
-                      key={s.title}
-                      title={s.title}
-                      className="max-w-[22ch] truncate rounded-full border border-rule px-2.5 py-0.5 text-xs text-ink-soft"
-                    >
-                      {truncate(s.title)}
-                    </span>
-                  )
-                )}
-              </div>
+              <SourcesList sources={policy.sources} label={policy.source === "web" ? "Found on:" : "Source:"} />
             )}
           </div>
         ))}
