@@ -70,12 +70,22 @@ def _warm_up() -> None:
     machine, before the model itself even loads - that whole cost belongs here, once, not on
     a user's first /ask or /ask-policy call. Best-effort on missing files: a model or doc file
     genuinely absent is reported the same way it always was, on the request that needs it."""
+    # Logged at each stage, not just on failure: on a host where warm_up()
+    # unexpectedly hangs or dies with no traceback (e.g. an OOM kill, or a
+    # slow/stuck first-run download of the embedding model from Hugging
+    # Face), these lines show exactly which stage it got stuck in, since
+    # nothing after the stuck stage will ever print.
+    logger.info("warm_up: loading price model...")
     try:
         predictor.warm_up()
+        logger.info("warm_up: price model loaded.")
     except FileNotFoundError:
         logger.warning("Price model not found at startup - will retry on first request.")
+
+    logger.info("warm_up: loading RAG embedder (downloads ~130MB on first run if not cached)...")
     try:
         pipeline.warm_up()
+        logger.info("warm_up: RAG embedder + index loaded.")
     except FileNotFoundError:
         logger.warning("RAG index not found at startup - will retry on first request.")
 
