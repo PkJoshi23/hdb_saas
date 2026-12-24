@@ -1,5 +1,6 @@
 import logging
 import os
+import threading
 import time
 import uuid
 
@@ -57,24 +58,16 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 
-@app.on_event("startup")
-def _warm_up() -> None:
-    """Loads the price model and the RAG embedder/index eagerly at boot, BLOCKING startup
-    until they're done - uvicorn doesn't report "Application startup complete" (or accept
-    requests) until this returns, so there's no window where a request can land before the
-    server is actually warm. This runs synchronously, not in a background thread, on purpose:
-    a thread only shrinks the race, it doesn't close it, and the one thing worse than a slow
-    first request is one that's slow unpredictably.
+def _warm_up_blocking() -> None:
+    """Loads the price model and the RAG embedder/index. Best-effort on missing
+    files: a model or doc file genuinely absent is reported the same way it
+    always was, on the request that needs it (predictor/pipeline both lazily
+    load on first real use regardless, via their own module-level caches).
 
-    `import sentence_transformers` alone measured ~40s cold (it pulls in torch) on this
-    machine, before the model itself even loads - that whole cost belongs here, once, not on
-    a user's first /ask or /ask-policy call. Best-effort on missing files: a model or doc file
-    genuinely absent is reported the same way it always was, on the request that needs it."""
-    # Logged at each stage, not just on failure: on a host where warm_up()
-    # unexpectedly hangs or dies with no traceback (e.g. an OOM kill, or a
-    # slow/stuck first-run download of the embedding model from Hugging
-    # Face), these lines show exactly which stage it got stuck in, since
-    # nothing after the stuck stage will ever print.
+    Logged at each stage, not just on failure: on a host where this
+    unexpectedly hangs or dies with no traceback (e.g. an OOM kill), these
+    lines show exactly which stage it got stuck in, since nothing after the
+    stuck stage will ever print."""
     logger.info("warm_up: loading price model...")
     try:
         predictor.warm_up()
@@ -88,6 +81,20 @@ def _warm_up() -> None:
         logger.info("warm_up: RAG embedder + index loaded.")
     except FileNotFoundError:
         logger.warning("RAG index not found at startup - will retry on first request.")
+
+
+@app.on_event("startup")
+def _warm_up() -> None:
+    """Kicks off _warm_up_blocking() in a background thread instead of awaiting
+    it - uvicorn doesn't open its listening port until this handler returns,
+    so blocking here means the port stays closed for however long warm-up
+    takes. On Render's free tier (0.1 vCPU), `import sentence_transformers`
+    alone (it pulls in torch) can take minutes instead of the ~40s measured
+    on a normal dev machine - comfortably past Render's 5-minute port-scan
+    timeout, which kills the deploy before the port ever opens. Backgrounding
+    it trades a slow, unpredictable first /ask or /ask-policy request (if one
+    lands before warm-up finishes) for the service actually coming up at all."""
+    threading.Thread(target=_warm_up_blocking, daemon=True).start()
 
 # Defaults to local dev only. In production, set ALLOWED_ORIGIN_REGEX (in
 # Render's dashboard) to the deployed frontend's own origin, e.g.
