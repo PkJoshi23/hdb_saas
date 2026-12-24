@@ -214,7 +214,7 @@ def _confirm_payload(resolved: dict, raw_fields: dict | None = None, error: str 
         raw = (raw_fields or {}).get(f)
         if raw not in (None, ""):
             return raw
-        return resolved[_RESOLVED_KEY.get(f, f)]
+        return resolved.get(_RESOLVED_KEY.get(f, f))
 
     return {
         "fields": [{"field": f, **FIELD_META[f], "value": value_for(f)} for f in CONFIRM_FIELDS],
@@ -226,31 +226,44 @@ def _confirm_payload(resolved: dict, raw_fields: dict | None = None, error: str 
 def confirm_price_fields(state: OrchestratorState) -> dict:
     """Resolves the user's 6 price fields (flat type/model, floor area, storey, remaining lease,
     town) - deriving town live if it wasn't given - then pauses for the user to review and, if
-    needed, correct them before anything is priced. Runs only once the fields gathered by
-    gather_missing_fields resolve cleanly; a bad edit on resume re-resolves and, if that fails
-    too, interrupts again with the same payload shape (the user's own edits echoed back) and the
-    error as a warning, instead of ending the conversation on an unfixable error."""
+    needed, correct them before anything is priced. A bad value - whether it's what the user
+    first typed into the "missing details" form, or an edit made on this confirm screen itself -
+    re-interrupts with the same fields (the user's own values echoed back) and the error as a
+    warning, instead of ending the conversation on an unfixable error. Only a missing model file
+    (not a bad value) ends it outright, since no resubmission can fix that."""
     if not state.get("needs_price"):
         return {}
 
     fields = dict(state.get("price_fields") or {})
-    try:
-        resolved = predictor.resolve_fields(fields)
-    except (FileNotFoundError, ValueError) as e:
-        logger.error("confirm_price_fields_failed", extra={"extra_fields": {"error": str(e)}})
-        return {"price_error": str(e)}
-
+    resolved: dict = {}
     error: str | None = None
     while True:
+        if error is None:
+            try:
+                resolved = predictor.resolve_fields(fields)
+            except FileNotFoundError as e:
+                logger.error("confirm_price_fields_failed", extra={"extra_fields": {"error": str(e)}})
+                return {"price_error": str(e)}
+            except ValueError as e:
+                logger.error("confirm_price_fields_failed", extra={"extra_fields": {"error": str(e)}})
+                error = str(e)
+
         answers = interrupt({"confirm_fields": _confirm_payload(resolved, fields if error else None, error)})
         fields.update(_normalize_fields(answers))
-        try:
-            resolved = predictor.resolve_fields(fields)
-        except (FileNotFoundError, ValueError) as e:
-            logger.error("confirm_price_fields_failed", extra={"extra_fields": {"error": str(e)}})
-            error = str(e)
-            continue
-        return {"price_fields": fields, "resolved_fields": resolved}
+        if error is None:
+            # The fields just reviewed were already valid - re-resolve once to pick up any edit,
+            # and only loop back to the confirm screen again if that edit broke something.
+            try:
+                resolved = predictor.resolve_fields(fields)
+            except FileNotFoundError as e:
+                logger.error("confirm_price_fields_failed", extra={"extra_fields": {"error": str(e)}})
+                return {"price_error": str(e)}
+            except ValueError as e:
+                logger.error("confirm_price_fields_failed", extra={"extra_fields": {"error": str(e)}})
+                error = str(e)
+                continue
+            return {"price_fields": fields, "resolved_fields": resolved}
+        error = None
 
 
 def run_predict_price(state: OrchestratorState) -> dict:
