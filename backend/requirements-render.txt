@@ -1,0 +1,21 @@
+# What the deployed server actually needs at request time. Unlike
+# requirements-orchestration.txt, this deliberately leaves out docling -
+# that's only used by scripts/build_index.py to parse source PDFs/HTML into
+# the RAG index, which is a one-time local step (see app/rag/pipeline.py's
+# build_index()). The live server only ever reads the already-built
+# docs.faiss/chunks.json/bm25.pkl - never re-parses a document - so docling
+# and its own heavy dependency chain would just cost RAM and install time on
+# Render's 512MB free tier for a code path that's never called in production.
+-r requirements.txt
+lightgbm==4.6.0
+numpy
+sentence-transformers
+faiss-cpu
+rank-bm25
+groq
+google-genai
+openai
+python-dotenv
+ddgs
+langgraph
+langgraph-checkpoint-sqlite

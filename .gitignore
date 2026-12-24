@@ -10,8 +10,9 @@ backend/**/__pycache__/
 *.pyc
 
 # Data / secrets
-backend/app/data/model/*.pkl
-backend/app/data/index/*
+# model/*.pkl and index/* are deliberately NOT ignored: Render's free tier has
+# no persistent disk, so the trained model + RAG index have to ship as part of
+# the repo/build, not be built or uploaded separately after deploy.
 backend/app/data/cache/*
 backend/app/data/eval/results/*
 backend/app/data/sessions/*
@@ -28,3 +29,11 @@ Thumbs.db
 
 # Runtime logs
 backend/uvicorn.log
+
+# Unrelated tooling output left in this working directory (video generation,
+# plugin skill docs) - not part of this project.
+.agents/
+brag-output/
+brag-output-*/
+video_image/
+skills-lock.json

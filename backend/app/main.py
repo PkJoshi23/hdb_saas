@@ -79,9 +79,13 @@ def _warm_up() -> None:
     except FileNotFoundError:
         logger.warning("RAG index not found at startup - will retry on first request.")
 
+# Defaults to local dev only. In production, set ALLOWED_ORIGIN_REGEX (in
+# Render's dashboard) to the deployed frontend's own origin, e.g.
+# r"https://your-app\.vercel\.app" - without it, the deployed frontend's
+# requests are blocked by the browser's CORS check.
 app.add_middleware(
     CORSMiddleware,
-    allow_origin_regex=r"http://localhost:\d+",
+    allow_origin_regex=os.environ.get("ALLOWED_ORIGIN_REGEX", r"http://localhost:\d+"),
     allow_methods=["*"],
     allow_headers=["*"],
 )
