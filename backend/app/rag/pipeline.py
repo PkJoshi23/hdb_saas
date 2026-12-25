@@ -406,6 +406,16 @@ def retrieve(question: str, index_dir: Path = INDEX_DIR, top_k: int = 6) -> list
     index, records, bm25 = _load_index(index_dir)
     n = len(records)
 
+    # Both rankings below cover the *whole* corpus, not just a top-k slice:
+    # index.search(query_vec, n) asks FAISS to rank every vector (RRF needs
+    # each hit's rank position, not just whether it's in some top-k window),
+    # and BM25's get_scores is already O(n) per query internally. That's
+    # O(n log n) work (the sorts) on every call, cache misses included. At
+    # this corpus size (a few hundred chunks, IndexFlatIP with no ANN
+    # structure) it's sub-millisecond and not worth optimizing - but it
+    # doesn't scale past a few thousand chunks un-noticed; a materially
+    # larger corpus would need real top-k ANN search (e.g. FAISS HNSW) and
+    # a bounded BM25 candidate set instead of ranking everything per query.
     embedder = _get_embedder()
     query_vec = embedder.encode([question], normalize_embeddings=True)
     query_vec = np.asarray(query_vec, dtype="float32")
