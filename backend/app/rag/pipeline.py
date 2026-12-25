@@ -2,16 +2,47 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
+import logging
 import pickle
 import re
 from pathlib import Path
+from typing import Literal, TypedDict
 
 import numpy as np
 
 from app.llm.client import chat_completion
 from app.rag.cache import answer_cache, web_answer_cache
+
+logger = logging.getLogger(__name__)
+
+
+class RetrievedChunk(TypedDict):
+    """One chunk as returned by retrieve(): the indexed text and its source
+    filename, plus the RRF score retrieve() computed for this query."""
+
+    text: str
+    source: str
+    score: float
+
+
+class AnswerSource(TypedDict):
+    """One entry in a PolicyAnswer's "sources" list. url is None when
+    HDB_SOURCE_URLS has no entry for that document (see HDB_SOURCE_URLS) or
+    when the source is a web search result without an http(s) link."""
+
+    title: str
+    url: str | None
+
+
+class PolicyAnswer(TypedDict):
+    """Return shape of answer_policy_question() / _answer_from_web() - also
+    the shape main.py's AskPolicyResponse model validates /ask-policy's
+    response against, so the two must be kept in sync by hand."""
+
+    answer: str
+    sources: list[AnswerSource]
+    source: Literal["hdb", "web"]
 
 # Reciprocal rank fusion constant for combining the embedding and BM25
 # rankings - 60 is the value from the original RRF paper and is not
@@ -269,75 +300,14 @@ def _parse_doc(path: Path) -> str:
     return result.document.export_to_markdown()
 
 
-def _file_hash(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def _load_previous_build(index_dir: Path) -> dict[str, dict] | None:
-    """Loads the previous build's chunks.json + FAISS index, grouped by source,
-    so build_index() can tell which docs are unchanged and reuse their
-    embeddings instead of re-encoding them. Returns None (not an empty dict)
-    if there's no previous build to reuse at all - a first run, or one
-    missing either artifact - so the caller treats every doc as new rather
-    than reusing a partial/inconsistent state.
-
-    A group's "hash" is None whenever its records predate this change (no
-    "source_hash" field) or are inconsistent - both cases mean "don't trust
-    this as a known-unchanged source," per the spec's rule that a missing
-    hash is always treated as changed, never silently assumed to match."""
-    import faiss
-
-    chunks_path = index_dir / "chunks.json"
-    index_path = index_dir / "docs.faiss"
-    if not chunks_path.exists() or not index_path.exists():
-        return None
-
-    try:
-        with open(chunks_path, "r", encoding="utf-8") as f:
-            old_records = json.load(f)
-        old_index = faiss.read_index(str(index_path))
-    except Exception:
-        # A previous build that's missing, truncated, or otherwise unreadable
-        # just means "nothing to reuse" - not a reason to fail the rebuild.
-        return None
-
-    groups: dict[str, dict] = {}
-    for i, record in enumerate(old_records):
-        source = record.get("source")
-        if source is None:
-            continue
-        group = groups.setdefault(source, {"hash": record.get("source_hash"), "ids": [], "texts": []})
-        if group["hash"] != record.get("source_hash"):
-            group["hash"] = None  # inconsistent within the group - don't trust it
-        group["ids"].append(i)
-        group["texts"].append(record["text"])
-
-    for source, group in groups.items():
-        group["vectors"] = (
-            old_index.reconstruct_n(group["ids"][0], len(group["ids"]))
-            if group["hash"] is not None and group["ids"] == list(range(group["ids"][0], group["ids"][0] + len(group["ids"])))
-            else None
-        )
-        if group["vectors"] is None:
-            group["hash"] = None  # non-contiguous positions shouldn't happen, but fail safe into "re-embed" rather than guess
-    return groups
-
-
 def build_index(docs_dir: Path = DOCS_DIR, index_dir: Path = INDEX_DIR) -> int:
     """Parse every doc in docs_dir, embed chunks, persist a FAISS index + metadata.
 
-    Incremental: a doc whose content hash matches the previous build's recorded
-    hash for that source reuses its existing chunks and embeddings (via FAISS's
-    reconstruct_n) instead of being re-parsed and re-embedded - embedding is the
-    expensive step here (see this module's docstring / main.py's startup-warmup
-    comments on sentence_transformers' import cost), so skipping it for unchanged
-    docs is the actual point; FAISS/BM25 are still rebuilt fresh every run since
-    that part is cheap at this corpus size. Assumes EMBEDDING_MODEL hasn't
-    changed since the previous build - this isn't itself hash-checked, since
-    changing it is a deliberate code change, not routine doc editing.
+    Always re-parses and re-embeds every doc. This corpus is a handful of
+    HDB pages and bge-small-en-v1.5 runs locally, so a full rebuild is cheap
+    enough that tracking which docs changed isn't worth the complexity.
 
-    Returns the number of chunks indexed (unchanged from before this change -
-    callers like scripts/build_index.py don't need updating).
+    Returns the number of chunks indexed.
     """
     import faiss
 
@@ -351,33 +321,16 @@ def build_index(docs_dir: Path = DOCS_DIR, index_dir: Path = INDEX_DIR) -> int:
     if not doc_paths:
         raise FileNotFoundError(f"No .html/.htm/.pdf files found in {docs_dir}")
 
-    previous = _load_previous_build(index_dir)
-
     records: list[dict] = []
     vector_chunks: list[np.ndarray] = []
-    reused_docs = 0
-    fresh_docs = 0
-    embedder = None  # loaded lazily - a fully-reused build never needs it
+    embedder = _get_embedder()
 
     for path in doc_paths:
-        current_hash = _file_hash(path)
-        prev_group = previous.get(path.name) if previous else None
-
-        if prev_group is not None and prev_group["hash"] == current_hash:
-            for text in prev_group["texts"]:
-                records.append({"text": text, "source": path.name, "source_hash": current_hash})
-            vector_chunks.append(np.asarray(prev_group["vectors"], dtype="float32"))
-            reused_docs += 1
-            continue
-
-        fresh_docs += 1
         markdown = _parse_doc(path)
         doc_chunks = _chunk_text(markdown)
         for chunk in doc_chunks:
-            records.append({"text": chunk, "source": path.name, "source_hash": current_hash})
+            records.append({"text": chunk, "source": path.name})
         if doc_chunks:
-            if embedder is None:
-                embedder = _get_embedder()
             doc_vectors = embedder.encode(doc_chunks, normalize_embeddings=True, show_progress_bar=False)
             vector_chunks.append(np.asarray(doc_vectors, dtype="float32"))
 
@@ -399,7 +352,7 @@ def build_index(docs_dir: Path = DOCS_DIR, index_dir: Path = INDEX_DIR) -> int:
     with open(index_dir / "bm25.pkl", "wb") as f:
         pickle.dump(bm25, f)
 
-    print(f"build_index: {reused_docs} doc(s) reused (unchanged), {fresh_docs} doc(s) re-embedded (new/changed).")
+    print(f"build_index: indexed {len(doc_paths)} doc(s), {len(records)} chunk(s).")
     return len(records)
 
 
@@ -437,7 +390,7 @@ def warm_up(index_dir: Path = INDEX_DIR) -> None:
     _load_index(index_dir)
 
 
-def retrieve(question: str, index_dir: Path = INDEX_DIR, top_k: int = 6) -> list[dict]:
+def retrieve(question: str, index_dir: Path = INDEX_DIR, top_k: int = 6) -> list[RetrievedChunk]:
     """Hybrid retrieval: combine the embedding ranking (catches semantic/
     paraphrase matches) with a BM25 keyword ranking (catches exact-term
     matches an embedding can miss, e.g. "bank" vs "financial institutions")
@@ -563,13 +516,17 @@ def _web_search(query: str, max_results: int = 5) -> list[dict]:
 
     try:
         return DDGS().text(query, max_results=max_results)
-    except Exception:
+    except Exception as e:
         # Free/no-key search: best-effort. Rate limits or network hiccups
         # shouldn't break the request - just fall through to no-answer.
+        logger.warning(
+            "web_search_failed",
+            extra={"extra_fields": {"query": query, "error": str(e)}},
+        )
         return []
 
 
-def _answer_from_web(question: str) -> dict:
+def _answer_from_web(question: str) -> PolicyAnswer:
     results = _web_search(f"HDB {question}")
     if not results:
         return {
@@ -607,7 +564,7 @@ def _answer_from_web(question: str) -> dict:
     return result
 
 
-def answer_policy_question(question: str, index_dir: Path = INDEX_DIR, top_k: int = 6) -> dict:
+def answer_policy_question(question: str, index_dir: Path = INDEX_DIR, top_k: int = 6) -> PolicyAnswer:
     cached = answer_cache.lookup(question)
     if cached is not None:
         return cached
