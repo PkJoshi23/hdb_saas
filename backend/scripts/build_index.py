@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.rag.pipeline import build_index  # noqa: E402
+from app.rag.index import build_index  # noqa: E402
 
 if __name__ == "__main__":
     n_chunks = build_index()

@@ -1,4 +1,4 @@
-"""Evaluation harness for the HDB RAG pipeline (app/rag/pipeline.py).
+"""Evaluation harness for the HDB RAG pipeline (app/rag/retrieval.py, app/rag/answering.py).
 
 Measures what the pipeline audit found nothing measures today:
 - Retrieval quality: recall@k and MRR of retrieve() against a hand-labeled
@@ -33,7 +33,7 @@ from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv()
 
-from app.rag import pipeline  # noqa: E402
+from app.rag import retrieval  # noqa: E402
 
 DATASET_PATH = Path(__file__).resolve().parent.parent / "app" / "data" / "eval" / "rag_eval_questions.json"
 RESULTS_DIR = Path(__file__).resolve().parent.parent / "app" / "data" / "eval" / "results"
@@ -117,12 +117,12 @@ def evaluate_retrieval(dataset: list[dict], top_k: int) -> dict:
     """Runs retrieve() once per question at a wide-enough top_k to compute
     both recall@top_k and a true MRR (which needs the full ranking, not just
     the top_k slice) - retrieve() itself already ranks every chunk in the
-    corpus internally (see pipeline.retrieve), so asking for more hits back
+    corpus internally (see retrieval.retrieve), so asking for more hits back
     costs nothing extra once that ranking exists."""
     per_question = []
     for q in dataset:
         expected = set(q["expected_sources"])
-        hits = pipeline.retrieve(q["question"], top_k=max(top_k, 50))
+        hits = retrieval.retrieve(q["question"], top_k=max(top_k, 50))
         retrieved_sources = [Path(h["source"]).stem for h in hits]
 
         hit = recall_at_k(retrieved_sources, expected, top_k)

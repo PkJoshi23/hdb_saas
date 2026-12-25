@@ -17,8 +17,8 @@ load_dotenv()
 from app.logging_config import configure_logging
 from app.ml.predictor import predictor
 from app.orchestration import graph as orchestration
-from app.rag import pipeline
-from app.rag.pipeline import answer_policy_question
+from app.rag import index as rag_index
+from app.rag.answering import answer_policy_question
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -77,7 +77,7 @@ def _warm_up_blocking() -> None:
 
     logger.info("warm_up: loading RAG embedder (downloads ~130MB on first run if not cached)...")
     try:
-        pipeline.warm_up()
+        rag_index.warm_up()
         logger.info("warm_up: RAG embedder + index loaded.")
     except FileNotFoundError:
         logger.warning("RAG index not found at startup - will retry on first request.")

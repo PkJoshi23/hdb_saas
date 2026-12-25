@@ -20,7 +20,7 @@ from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv()
 
-from app.rag.pipeline import answer_policy_question  # noqa: E402
+from app.rag.answering import answer_policy_question  # noqa: E402
 
 # One or two per local doc, phrased the way a user would actually type them.
 FAQ_QUESTIONS = [

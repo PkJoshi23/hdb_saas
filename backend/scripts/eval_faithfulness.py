@@ -23,7 +23,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from app.llm.client import chat_completion
-from app.rag import pipeline
+from app.rag import answering, retrieval
 from app.rag.cache import answer_cache
 
 VERDICTS = ("grounded", "partially_grounded", "ungrounded", "correctly_declined")
@@ -122,11 +122,11 @@ def evaluate_faithfulness(dataset: list[dict], top_k: int = 6) -> dict:
     per_question = []
     with _isolated_answer_cache():
         for q in dataset:
-            hits = pipeline.retrieve(q["question"], top_k=top_k)
+            hits = retrieval.retrieve(q["question"], top_k=top_k)
             context = "\n\n".join(f"[Source: {h['source']}]\n{h['text']}" for h in hits)
 
             try:
-                result = pipeline.answer_policy_question(q["question"], top_k=top_k)
+                result = answering.answer_policy_question(q["question"], top_k=top_k)
                 answer_source = result["source"]
                 answer_text = result["answer"]
                 pipeline_error = None

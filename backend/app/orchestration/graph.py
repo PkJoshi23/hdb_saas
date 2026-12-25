@@ -20,7 +20,7 @@ from langgraph.types import Command, RetryPolicy, interrupt
 from app.llm.client import chat_completion
 from app.ml.options import FLAT_MODELS, FLAT_TYPES, STOREY_RANGES, TOWNS
 from app.ml.predictor import OPTIONAL_FIELDS, REQUIRED_FIELDS, predictor
-from app.rag.pipeline import answer_policy_question
+from app.rag.answering import answer_policy_question
 
 logger = logging.getLogger(__name__)
 
