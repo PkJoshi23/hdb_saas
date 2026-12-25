@@ -1,12 +1,6 @@
-"""Multi-provider chat-completion client.
-
-chat_completion() tries Gemini, then Groq, then DeepSeek, in that priority
-order, so one provider's quota exhaustion (Groq's free tier caps at 100
-requests/day, hit repeatedly in testing) doesn't take down the whole app.
-Each _call_* adapter below isolates its own SDK's request/response shape and
-exception types, and raises only ProviderError - nothing outside this file
-touches a provider SDK object directly.
-"""
+"""Multi-provider chat-completion client: tries Gemini, then Groq, then
+DeepSeek, so one provider's quota exhaustion doesn't take down the app.
+Each _call_* adapter isolates its own SDK and raises only ProviderError."""
 
 from __future__ import annotations
 
@@ -31,14 +25,9 @@ _clients: dict[str, object] = {}
 
 
 def _cached_client(name: str, build_fn):
-    """Builds a provider's SDK client once per process and reuses it after - building
-    one opens its own HTTP connection pool, so doing this per request paid a fresh
-    handshake every call. `build_fn` does whatever that provider's SDK and env vars
-    need, and may itself raise ProviderError directly (e.g. for a missing key); any
-    other exception it raises is wrapped in one here, so a bad timeout value or an
-    SDK validation error - happening once, outside a provider's own _call_* try/except
-    - still comes out as ProviderError instead of escaping chat_completion()'s
-    fallback loop entirely."""
+    """Builds a provider's SDK client once per process and reuses it
+    (avoids a fresh connection handshake per request). Wraps any exception
+    from build_fn in ProviderError so it can't escape the fallback loop."""
     if name not in _clients:
         try:
             _clients[name] = build_fn()
@@ -87,10 +76,8 @@ def _call_gemini(messages: list[dict], json_mode: bool, temperature: float) -> s
         )
         text = response.text
     except Exception as e:
-        # Gemini's SDK exception hierarchy isn't one we've pinned down as
-        # precisely as Groq's/OpenAI's - catch broadly here since this
-        # adapter's whole job is "never let a provider-specific failure
-        # escape as anything but ProviderError".
+        # Gemini's exception hierarchy isn't well-pinned-down - catch
+        # broadly so nothing escapes except ProviderError.
         raise ProviderError("gemini", e) from e
 
     if not text:
@@ -122,10 +109,8 @@ def _call_groq(messages: list[dict], json_mode: bool, temperature: float) -> str
 
     try:
         completion = client.chat.completions.create(
-            # llama-3.3-70b-versatile is no longer reachable on free Groq API
-            # keys (404'd in testing - Groq's Llama models now require an
-            # Enterprise plan). openai/gpt-oss-120b is the current best
-            # general-purpose chat model on Groq's free Developer tier.
+            # llama-3.3-70b-versatile now needs a paid Groq plan (404s on
+            # free keys); openai/gpt-oss-120b is the best free-tier model.
             model=os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b"),
             messages=messages,
             temperature=temperature,
@@ -175,20 +160,11 @@ def _call_deepseek(messages: list[dict], json_mode: bool, temperature: float) ->
 def chat_completion(
     messages: list[dict], *, json_mode: bool = False, temperature: float = 0.1
 ) -> str | dict:
-    """Try each provider in priority order (gemini, groq, deepseek).
-
-    Returns the first provider's raw text, or - when json_mode is True - the
-    first provider's response that both succeeds AND parses as JSON (a
-    provider that responds but returns malformed JSON is treated as that
-    provider's failure, not handed back as-is, so a flaky JSON mode on one
-    provider doesn't take priority over a working one further down the
-    chain). Raises RuntimeError, naming every provider's failure, only if
-    all three are exhausted.
-    """
-    # Built fresh on every call (not a module-level constant) so tests can
-    # patch _call_gemini/_call_groq/_call_deepseek by name and have it take
-    # effect - a module-level tuple would capture the original functions at
-    # import time and ignore later patches.
+    """Tries each provider in order (gemini, groq, deepseek). Returns the
+    first success; under json_mode, malformed JSON counts as a failure too.
+    Raises RuntimeError, naming every failure, only if all three fail."""
+    # Built fresh each call (not module-level) so tests can patch
+    # _call_gemini/_call_groq/_call_deepseek and have it take effect.
     providers = [
         ("gemini", _call_gemini),
         ("groq", _call_groq),

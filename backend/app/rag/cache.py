@@ -1,30 +1,11 @@
-"""Cache for answer_policy_question() results, keyed on a normalized form of
-the question text.
+"""Exact-match (not semantic) cache for answer_policy_question() results.
 
-This started as a cosine-similarity "semantic" cache, but testing showed
-that's unsafe for this domain: short HDB eligibility questions that differ
-by exactly one entity word (singles/couples, 4-room/5-room, resale/new,
-Yishun/Tampines) can score HIGHER cosine similarity with bge-small-en-v1.5
-than some genuinely-equivalent paraphrasings do - e.g. "bank loan...resale
-flat" vs the same question reworded = 0.986 similarity, but vs "...new
-flat" (a real entity swap that changes the answer) = 0.952. No similarity
-threshold separates those cases, and a lexical/Jaccard overlap check
-doesn't either (swapping one word out of a short sentence barely changes
-overall token overlap).
+A cosine-similarity cache was tried and dropped: short HDB questions that
+differ by one entity word (singles/couples, new/resale) can score HIGHER
+similarity than real paraphrases, so no threshold is safe.
 
-So this caches on exact-match-after-normalization instead: a false hit is
-impossible unless the text is a repeat modulo case/punctuation/whitespace.
-That still covers the common case for an FAQ-style chatbot - the same or
-near-identical question asked by different users, including the three
-example-question buttons the UI already offers verbatim - without any risk
-of confidently serving a wrong eligibility or loan answer.
-
-Two independent caches are kept, because they don't expire the same way:
-`answer_cache` (ttl_seconds=None) holds "hdb"-sourced answers, which come
-from static local docs and stay correct indefinitely. `web_answer_cache`
-(ttl_seconds=TTL_SECONDS) holds web-fallback answers, which reflect
-time-sensitive info (loan rates, indices, procedural changes) and must
-expire rather than being kept forever.
+Two caches, different TTLs: answer_cache (hdb answers, no TTL - they stay
+correct) and web_answer_cache (web answers, TTL_SECONDS - can go stale).
 """
 
 from __future__ import annotations
@@ -50,10 +31,8 @@ def _normalize(question: str) -> str:
 
 
 class AnswerCache:
-    """Exact-match (after normalization) question/answer cache, persisted as
-    a single JSON file. With ttl_seconds=None, entries never expire. With a
-    numeric ttl_seconds, each entry carries a "cached_at" timestamp and is
-    treated as a miss once older than that."""
+    """Exact-match question/answer cache, persisted as a JSON file.
+    ttl_seconds=None means entries never expire."""
 
     def __init__(self, path: Path, ttl_seconds: float | None = None):
         self.path = path
@@ -69,21 +48,15 @@ class AnswerCache:
                 with open(self.path, "r", encoding="utf-8") as f:
                     self._entries = json.load(f)
             except (json.JSONDecodeError, OSError):
-                # A corrupt or unreadable cache file (e.g. from a crash mid-write
-                # before this file got atomic saves, or disk-level corruption)
-                # must not crash policy-question answering - treat it as an
-                # empty cache. The next successful store() overwrites it with a
-                # valid file.
+                # A corrupt cache file shouldn't crash answering - treat as empty.
                 self._entries = {}
         else:
             self._entries = {}
 
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        # Write to a temp file in the same directory, then atomically replace the
-        # real file - os.replace is atomic on the same filesystem (both POSIX and
-        # Windows), so a crash or interruption mid-write leaves either the old
-        # file or the fully-written new one intact, never a truncated hybrid.
+        # Write to a temp file then atomically replace, so a crash mid-write
+        # can't leave a truncated cache file.
         fd, tmp_path = tempfile.mkstemp(dir=self.path.parent, suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:

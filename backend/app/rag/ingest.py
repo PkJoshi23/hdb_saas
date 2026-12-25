@@ -11,19 +11,13 @@ MIN_CHUNK_CONTENT_CHARS = 40  # skip chunks that are mostly whitespace/layout no
 
 
 def _normalize_whitespace(text: str) -> str:
-    """Docling's markdown export for these pages is mostly blank layout padding
-    (e.g. one real HDB page was 674K chars of which only ~15K were words) -
-    collapse it so chunking operates on actual content."""
+    """Collapses Docling's markdown export, which is mostly blank layout padding."""
     text = re.sub(r"[ \t]+", " ", text)
     text = re.sub(r"\n[ \t]*\n(?:[ \t]*\n)+", "\n\n", text)
     return text.strip()
 
 
-# Docling preserves each HDB page's left-nav sidebar as a literal markdown
-# link list at the top of the export; it's identical boilerplate across most
-# of the 10 docs, so it adds no retrievable content and just pollutes
-# matches with shared vocabulary (confirmed empirically: at this threshold,
-# every chunk this flags is 100% nav links with no unique prose lost).
+# Flags Docling's left-nav link list, which is boilerplate repeated across docs.
 _NAV_LINE_RE = re.compile(r"^\s*-\s*\[[^\]]*\]\(https?://\S+\)\s*$")
 _NAV_CHUNK_RATIO = 0.6
 
@@ -36,13 +30,7 @@ def _is_nav_boilerplate(chunk: str) -> bool:
     return nav_lines / len(lines) >= _NAV_CHUNK_RATIO
 
 
-# Docling renders some of these pages' wide eligibility/criteria tables with
-# markdown separator rows hundreds of characters long - at CHUNK_SIZE=800,
-# a run of those separators alone fills multiple whole chunks with nothing
-# but dashes (confirmed: ~23% of the pre-filter corpus). Flag only near-pure
-# runs (>=0.95) - a table's real header/label text can itself sit next to a
-# long separator and still read as mostly "-", so a looser threshold risked
-# dropping the few words of unique content those chunks carry.
+# Flags chunks that are almost entirely table-separator dashes, not content.
 _DASH_RUN_RE = re.compile(r"-{5,}")
 _DASH_CHUNK_RATIO = 0.95
 
@@ -56,14 +44,8 @@ def _is_separator_noise(chunk: str) -> bool:
 
 
 def _split_table_rows(table_lines: list[str], chunk_size: int) -> list[str]:
-    """Pack a markdown table's header + data rows into chunks by whole row,
-    never slicing through one. These tables can run tens of thousands of
-    characters across just a dozen rows (one eligibility table measured at
-    27K chars / 13 rows - Docling pads the separator row to the widest
-    cell), so treating the whole table as one atomic unit isn't safe either;
-    row-by-row packing is. Docling's own separator row is dropped (it can
-    itself run hundreds of chars and carries no content) in favour of a
-    short one, generated from the header's column count."""
+    """Packs a table's rows into chunks without ever splitting a row.
+    Docling's own separator row is dropped and rebuilt short."""
     if len(table_lines) < 2:
         return [l for l in ("\n".join(table_lines),) if l.strip()]
     header = table_lines[0]
@@ -88,10 +70,8 @@ def _split_table_rows(table_lines: list[str], chunk_size: int) -> list[str]:
 
 
 def _split_into_blocks(text: str) -> list[dict]:
-    """Split normalized markdown into logical blocks - headings, paragraphs,
-    and table row-groups - each tagged with the heading that governs it, so
-    a chunk built from deep in a table or section isn't orphaned from what
-    it's actually about."""
+    """Splits markdown into headings, paragraphs, and table row-groups,
+    each tagged with its governing heading."""
     lines = text.split("\n")
     blocks: list[dict] = []
     current_heading = ""
@@ -139,15 +119,8 @@ def _split_into_blocks(text: str) -> list[dict]:
 
 
 def _chunk_text(text: str, chunk_size: int = CHUNK_SIZE) -> list[str]:
-    """Structure-aware chunking: pack headings/paragraphs by character count
-    like before, but never slice through a markdown table - tables are
-    chunked by whole row instead (see _split_table_rows). A fixed character
-    window doesn't know a table from prose, so at CHUNK_SIZE=800 it used to
-    cut tables into arbitrary fragments - sometimes losing the one row with
-    the fact a query actually needed, sometimes producing nothing but a
-    table's separator dashes (the _is_nav_boilerplate/_is_separator_noise
-    filters below are kept as a defensive backstop, but should now rarely
-    fire since nothing is being sliced mid-structure anymore)."""
+    """Packs headings/paragraphs by character count, but never slices
+    through a table - tables are chunked by whole row instead."""
     text = _normalize_whitespace(text)
     if not text:
         return []

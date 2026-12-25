@@ -36,14 +36,9 @@ def _tokenize(text: str) -> list[str]:
 
 
 def build_index(docs_dir: Path = DOCS_DIR, index_dir: Path = INDEX_DIR) -> int:
-    """Parse every doc in docs_dir, embed chunks, persist a FAISS index + metadata.
-
-    Always re-parses and re-embeds every doc. This corpus is a handful of
-    HDB pages and bge-small-en-v1.5 runs locally, so a full rebuild is cheap
-    enough that tracking which docs changed isn't worth the complexity.
-
-    Returns the number of chunks indexed.
-    """
+    """Parses every doc, embeds the chunks, and persists a FAISS index +
+    metadata. Always rebuilds from scratch (the corpus is small enough
+    that this is cheap). Returns the number of chunks indexed."""
     import faiss
 
     docs_dir = Path(docs_dir)
@@ -119,7 +114,7 @@ def _load_index(index_dir: Path = INDEX_DIR):
 
 
 def warm_up(index_dir: Path = INDEX_DIR) -> None:
-    """Loads the embedder and index now rather than lazily on the first request - see
-    main.py's startup hook. Raises FileNotFoundError if the index hasn't been built yet."""
+    """Loads the embedder and index now, instead of on the first request.
+    Raises FileNotFoundError if build_index() hasn't run yet."""
     _get_embedder()
     _load_index(index_dir)

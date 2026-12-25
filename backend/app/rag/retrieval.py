@@ -12,52 +12,32 @@ from app.rag.index import INDEX_DIR, _get_embedder, _load_index, _tokenize
 
 
 class RetrievedChunk(TypedDict):
-    """One chunk as returned by retrieve(): the indexed text and its source
-    filename, plus the RRF score retrieve() computed for this query."""
+    """A chunk's text, source file, and RRF score for one query."""
 
     text: str
     source: str
     score: float
 
 
-# Reciprocal rank fusion constant for combining the embedding and BM25
-# rankings - 60 is the value from the original RRF paper and is not
-# sensitive to tuning at this corpus size.
+# RRF constant for blending embedding + BM25 rankings (standard default).
 RRF_K = 60
 
-# Soft cap on how many of retrieve()'s top_k slots one source document can
-# fill - without it, a document whose content repeats structurally (e.g. the
-# same eligibility table given once per scheme) can crowd out every other
-# document for a question that's topically close to it. See retrieve().
+# Caps how many top_k slots one source doc can fill, so repetitive content
+# in one doc can't crowd out other relevant docs. See retrieve().
 MAX_CHUNKS_PER_SOURCE = 4
 
 
 def retrieve(question: str, index_dir: Path = INDEX_DIR, top_k: int = 6) -> list[RetrievedChunk]:
-    """Hybrid retrieval: combine the embedding ranking (catches semantic/
-    paraphrase matches) with a BM25 keyword ranking (catches exact-term
-    matches an embedding can miss, e.g. "bank" vs "financial institutions")
-    via reciprocal rank fusion, rather than relying on either alone.
-
-    A cross-encoder reranking pass was tried on top of this and reverted:
-    ms-marco-MiniLM-L-6-v2 pulled in the right document for some queries,
-    but for others it actively regressed a previously-correct result (e.g.
-    it buried the actual "HFE Letter Application Process" doc under
-    near-duplicate eligibility boilerplate repeated across three unrelated
-    docs, for the exact question that doc exists to answer). Shipping it
-    traded one failure mode for a worse one, so RRF alone is what's live."""
+    """Hybrid retrieval: fuses embedding search (semantic matches) with
+    BM25 (exact-term matches) via reciprocal rank fusion. A cross-encoder
+    reranking pass was tried on top of this and reverted - it regressed
+    more queries than it fixed, so RRF alone is what's live."""
     index, records, bm25 = _load_index(index_dir)
     n = len(records)
 
-    # Both rankings below cover the *whole* corpus, not just a top-k slice:
-    # index.search(query_vec, n) asks FAISS to rank every vector (RRF needs
-    # each hit's rank position, not just whether it's in some top-k window),
-    # and BM25's get_scores is already O(n) per query internally. That's
-    # O(n log n) work (the sorts) on every call, cache misses included. At
-    # this corpus size (a few hundred chunks, IndexFlatIP with no ANN
-    # structure) it's sub-millisecond and not worth optimizing - but it
-    # doesn't scale past a few thousand chunks un-noticed; a materially
-    # larger corpus would need real top-k ANN search (e.g. FAISS HNSW) and
-    # a bounded BM25 candidate set instead of ranking everything per query.
+    # Both rankings scan the whole corpus, not just top-k (RRF needs each
+    # hit's rank). Fine at this size; would need real top-k ANN search if
+    # the corpus grows by orders of magnitude.
     embedder = _get_embedder()
     query_vec = embedder.encode([question], normalize_embeddings=True)
     query_vec = np.asarray(query_vec, dtype="float32")
@@ -75,10 +55,8 @@ def retrieve(question: str, index_dir: Path = INDEX_DIR, top_k: int = 6) -> list
 
     ranked = sorted(range(n), key=lambda i: rrf_scores[i], reverse=True)
 
-    # Apply the per-source cap in score order; if it leaves slots unfilled
-    # (fewer than top_k chunks exist outside the capped sources), backfill
-    # from the highest-scoring leftovers regardless of source, so top_k is
-    # always reached rather than silently under-filled.
+    # Apply the per-source cap, then backfill from leftovers if that left
+    # top_k under-filled.
     per_source_count: dict[str, int] = {}
     selected: list[int] = []
     leftover: list[int] = []

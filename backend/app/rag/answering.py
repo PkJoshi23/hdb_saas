@@ -18,28 +18,24 @@ logger = logging.getLogger(__name__)
 
 
 class AnswerSource(TypedDict):
-    """One entry in a PolicyAnswer's "sources" list. url is None when
-    HDB_SOURCE_URLS has no entry for that document (see HDB_SOURCE_URLS) or
-    when the source is a web search result without an http(s) link."""
+    """One entry in a PolicyAnswer's "sources" list. url is None if
+    there's no known link for that source."""
 
     title: str
     url: str | None
 
 
 class PolicyAnswer(TypedDict):
-    """Return shape of answer_policy_question() / _answer_from_web() - also
-    the shape main.py's AskPolicyResponse model validates /ask-policy's
-    response against, so the two must be kept in sync by hand."""
+    """Return shape of answer_policy_question(). Must stay in sync with
+    main.py's AskPolicyResponse model by hand."""
 
     answer: str
     sources: list[AnswerSource]
     source: Literal["hdb", "web"]
 
 
-# Canonical hdb.gov.sg URL for each file in data/hdb_docs/, keyed by filename stem.
-# Found via each page's own self-referencing nav/anchor link (preserved by Docling),
-# not guessed - see each doc's own markdown for the matching link, or ask again if a
-# doc is renamed or added. A source with no entry here is still shown, just not linked.
+# Canonical hdb.gov.sg URL per doc, keyed by filename stem. A doc missing
+# here is still shown, just without a link.
 HDB_SOURCE_URLS = {
     "Conditions After Buying a New Flat": "https://www.hdb.gov.sg/buying-a-flat/bto-sbf-and-open-booking-of-flats/conditions-after-buying-a-new-flat",
     "Couples and Families": "https://www.hdb.gov.sg/buying-a-flat/flat-grant-and-loan-eligibility/couples-and-families",
@@ -144,10 +140,8 @@ def _answer_from_web(question: str) -> PolicyAnswer:
 
     context = "\n\n".join(f"[{r['title']}]\n{r['body']}" for r in results)
 
-    # Nothing left to fall back to here - if every provider fails, this
-    # RuntimeError is what /ask and /ask-policy's own `except RuntimeError`
-    # turns into a clean 503 (an unhandled exception's 500 would bypass
-    # CORSMiddleware entirely).
+    # If every provider fails here, main.py's `except RuntimeError` turns
+    # this into a clean 503 instead of an unhandled 500.
     answer_text = chat_completion(
         messages=[
             {"role": "system", "content": WEB_SYSTEM_PROMPT},
@@ -173,12 +167,8 @@ def answer_policy_question(question: str, index_dir: Path = INDEX_DIR, top_k: in
     if cached is not None:
         return cached
 
-    # Checked here, before RAG retrieval and its own LLM call, not just inside
-    # _answer_from_web - the whole point of caching a web answer is to skip
-    # the HDB-doc check too on a repeat of the same question, not only the
-    # web search. This does mean a question that's since been added to the
-    # HDB docs can still get a stale cached web answer for up to TTL_SECONDS
-    # (see app/rag/cache.py) - accepted tradeoff given the short TTL.
+    # Checked before retrieval, not just inside _answer_from_web, so a
+    # repeat question skips the HDB-doc check too, not just the web search.
     web_cached = web_answer_cache.lookup(question)
     if web_cached is not None:
         return web_cached
@@ -196,18 +186,12 @@ def answer_policy_question(question: str, index_dir: Path = INDEX_DIR, top_k: in
             temperature=0.1,
         )
     except RuntimeError:
-        # chat_completion already tried every provider (and, under
-        # json_mode, already treats a provider's own malformed JSON as that
-        # provider's failure) - this means all of them failed outright.
-        # That's now rare enough, and the lower-confidence web fallback
-        # good enough, that it's worth trying rather than hard-failing the
-        # request.
+        # All providers failed outright - fall through to the web answer
+        # instead of hard-failing the request.
         parsed = {"answered": False}
 
-    # `is not True` rather than `not parsed.get(...)`: a falsy-looking but
-    # truthy value (e.g. the JSON *string* "false", which `not` treats as
-    # answered since non-empty strings are truthy) must still fail safe into
-    # the fallback, not skip it.
+    # `is not True`, not `not parsed.get(...)`: a truthy string like "false"
+    # must still fail safe into the web fallback.
     if parsed.get("answered") is not True:
         return _answer_from_web(question)
 
