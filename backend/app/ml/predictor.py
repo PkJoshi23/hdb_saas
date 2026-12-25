@@ -132,6 +132,29 @@ def _distance_m(lat1, lon1, lat2, lon2) -> float:
     return 2 * 6_371_000 * math.asin(math.sqrt(a))
 
 
+def _with_walking_route(lat: float, lon: float, amenity: dict | None) -> dict | None:
+    """Replaces a nearest-amenity's straight-line distance_m with the real walking distance,
+    duration and path from OneMap's routing API - falls back to the straight-line distance
+    already on `amenity` if OneMap can't route between the two points (or isn't reachable)."""
+    if amenity is None:
+        return None
+    try:
+        route = onemap.walking_route(lat, lon, amenity["lat"], amenity["lon"])
+    except (RuntimeError, requests.RequestException):
+        route = None
+    if route is None:
+        return amenity
+    return {**amenity, "distance_m": route["distance_m"], "duration_s": route["duration_s"], "route_geometry": route["geometry"]}
+
+
+def _fetch_walking_routes(lat: float, lon: float, amenities: dict) -> dict:
+    """Augments every nearest-amenity result with a real walking route, concurrently since
+    each is an independent OneMap call with nothing to wait on the others for."""
+    with ThreadPoolExecutor(max_workers=max(len(amenities), 1)) as pool:
+        futures = {key: pool.submit(_with_walking_route, lat, lon, value) for key, value in amenities.items()}
+        return {key: future.result() for key, future in futures.items()}
+
+
 class PricePredictor:
     def __init__(self, model_path: Path = MODEL_PATH) -> None:
         self.model_path = Path(model_path)
@@ -356,6 +379,12 @@ class PricePredictor:
         _, bus_stops, mrt_stops = self._fetch_live_data(lat, lon, need_town=False)
         counts, nearest_bus_m, nearest_rail_m = self._bucket_transport(lat, lon, bus_stops, mrt_stops)
         accessibility_score = accessibility.overall_accessibility_score(lat, lon, rail_m=nearest_rail_m, bus_m=nearest_bus_m)
+        nearby_amenities = {
+            "mrt": accessibility.nearest_of(mrt_stops, lat, lon),
+            "mall": accessibility.nearest_amenity("mall", lat, lon),
+            "school": accessibility.nearest_amenity("school", lat, lon),
+        }
+        nearby_amenities = _fetch_walking_routes(lat, lon, nearby_amenities)
 
         # The model's 15 inputs. The date is the newest month in the data, so prices are at that month's level.
         year, month = map(int, model["newest_month"].split("-"))
@@ -384,6 +413,7 @@ class PricePredictor:
             "flat_model": flat_model, "floor_area_sqm": area, "storey_range": storey_range, "remaining_lease_years": lease,
             "latitude": lat, "longitude": lon, "nearby": counts,
             "warnings": resolved.get("warnings", []), "price_drivers": price_drivers,
+            "nearby_amenities": nearby_amenities,
         }
         asking_price = resolved.get("asking_price")
         if asking_price is not None:

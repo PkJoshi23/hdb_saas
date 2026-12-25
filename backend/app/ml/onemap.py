@@ -21,6 +21,7 @@ NEAREST_MRT_URL = "https://www.onemap.gov.sg/api/public/nearbysvc/getNearestMrtS
 NEAREST_BUS_URL = "https://www.onemap.gov.sg/api/public/nearbysvc/getNearestBusStops"
 PLANNING_AREA_URL = "https://www.onemap.gov.sg/api/public/popapi/getPlanningarea"
 THEME_URL = "https://www.onemap.gov.sg/api/public/themesvc/retrieveTheme"
+ROUTE_URL = "https://www.onemap.gov.sg/api/public/routingsvc/route"
 REQUEST_TIMEOUT = 10  # seconds
 
 _token: str | None = None
@@ -104,6 +105,35 @@ def planning_area(latitude: float, longitude: float) -> str | None:
     response.raise_for_status()
     results = response.json() or []
     return results[0]["pln_area_n"] if results else None
+
+
+def walking_route(lat1: float, lon1: float, lat2: float, lon2: float) -> dict | None:
+    """The real walking path OneMap finds between two points: {"distance_m", "duration_s",
+    "geometry"} - geometry is a standard Google-encoded polyline (OneMap's own docs point
+    at Google's polyline utility page for decoding it, rather than a format of their own).
+    None if OneMap can't find a route between them (its own 404) - happens rarely, e.g. a
+    point with no connected footpath nearby.
+    """
+    token = _get_token()
+    try:
+        response = requests.get(
+            ROUTE_URL,
+            params={"start": f"{lat1},{lon1}", "end": f"{lat2},{lon2}", "routeType": "walk"},
+            headers={"Authorization": token},
+            timeout=REQUEST_TIMEOUT,
+        )
+        response.raise_for_status()
+    except requests.HTTPError as e:
+        if e.response is not None and e.response.status_code == 404:
+            return None
+        raise
+    data = response.json()
+    summary = data["route_summary"]
+    return {
+        "distance_m": float(summary["total_distance"]),
+        "duration_s": float(summary["total_time"]),
+        "geometry": data["route_geometry"],
+    }
 
 
 def theme_locations(query_name: str) -> list[dict]:

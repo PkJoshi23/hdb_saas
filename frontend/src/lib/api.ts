@@ -29,6 +29,15 @@ export type PriceDriver = {
   approx_impact: number;
 };
 
+export type Amenity = {
+  name: string;
+  lat: number;
+  lon: number;
+  distance_m: number;
+  duration_s?: number | null;
+  route_geometry?: string | null;
+};
+
 export type PriceResult = {
   estimated_price?: number;
   price_low?: number;
@@ -36,6 +45,9 @@ export type PriceResult = {
   warnings?: string[];
   verdict?: "good deal" | "fair" | "overpriced";
   price_drivers?: PriceDriver[];
+  latitude?: number;
+  longitude?: number;
+  nearby_amenities?: { mrt?: Amenity | null; mall?: Amenity | null; school?: Amenity | null };
   error?: string;
 };
 

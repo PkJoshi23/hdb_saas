@@ -149,6 +149,15 @@ class PriceDriver(BaseModel):
     approx_impact: float
 
 
+class Amenity(BaseModel):
+    name: str
+    lat: float
+    lon: float
+    distance_m: float
+    duration_s: float | None = None
+    route_geometry: str | None = None
+
+
 class PricePredictResponse(BaseModel):
     estimated_price: float
     price_low: float
@@ -166,6 +175,7 @@ class PricePredictResponse(BaseModel):
     warnings: list[str] = []
     verdict: str | None = None
     price_drivers: list[PriceDriver] = []
+    nearby_amenities: dict[str, Amenity | None] = {}
 
 
 @app.post("/predict-price", response_model=PricePredictResponse, dependencies=[Depends(require_api_key)])

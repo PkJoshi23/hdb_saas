@@ -8,6 +8,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
+import dynamic from "next/dynamic";
 import {
   ask,
   resumeAsk,
@@ -20,6 +21,10 @@ import {
 } from "@/lib/api";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+
+// Leaflet reads `window` at import time, so it can only run in the browser - ssr: false
+// keeps its module out of the server render rather than crashing it.
+const FlatMap = dynamic(() => import("./FlatMap"), { ssr: false });
 
 const EXAMPLES = [
   "How much is my Sembawang flat worth?",
@@ -767,6 +772,15 @@ function ResultView({ price, policy }: { price?: AskResult["price"]; policy?: As
             ))}
             {price.price_drivers && price.price_drivers.length > 0 && (
               <PriceDrivers drivers={price.price_drivers} estimatedPrice={price.estimated_price ?? 0} />
+            )}
+            {price.latitude != null && price.longitude != null && (
+              <div className="mt-2">
+                <FlatMap
+                  latitude={price.latitude}
+                  longitude={price.longitude}
+                  amenities={price.nearby_amenities ?? {}}
+                />
+              </div>
             )}
           </div>
         ))}

@@ -1,146 +1,156 @@
-# Implementation Plan: SHAP-Style Price Explanations
+# Implementation Plan: Interactive Map & Amenity Pins
 
-Source spec: none — scope was settled directly with the user in conversation rather than
-a written spec, since it was small enough to fully pin down there (see Overview).
+Source spec: none - scope was settled across several turns of conversation (see Overview).
 
 ## Overview
 
-`predictor.py`'s `finalize()` already builds the model's 15-feature input row and calls
-`model["model"].predict(...)` once to get a single price number
-(`backend/app/ml/predictor.py:312-323`). This adds a second, essentially free call to the
-same already-loaded LightGBM Booster with `pred_contrib=True`, which returns LightGBM's
-native (exact Tree SHAP) per-feature contribution for that same row - no new dependency,
-no `shap` package. The top few contributing features, converted to an approximate dollar
-delta and given a human-readable label, are returned alongside `price_low`/`price_high`/
-`verdict` and rendered as a plain list in the frontend - no LLM involved anywhere in this
-path, same as today.
+Show the predicted flat's location on a map, with labeled pins for the nearest MRT
+station, mall, and school, each showing a straight-line distance. Most of the data side
+already exists - `accessibility.py` already finds these nearest amenities for its blended
+accessibility score, it just discards the identity/distance after using it. The real new
+work is: (1) stop discarding that data, (2) fix a cache format that's missing amenity
+names entirely, and (3) a genuinely new frontend map UI. Walking-route distance (via
+OneMap's separate routing API) is **explicitly out of core scope** - a clearly-separated
+optional Phase 5, not required to call this feature done.
 
 ## Architecture Decisions
 
-- **LightGBM's native `pred_contrib=True`**, not the `shap` package - the model is already
-  a loaded `Booster` (or sklearn-wrapper; confirmed in Task 1), and both support this kwarg
-  directly. Zero new dependencies, negligible extra compute (one more `.predict()` call on
-  a row already built).
-- **Dollar deltas are an approximation, computed and labeled as one.** The model predicts
-  `log(price)` (`predictor.py:323`), so `pred_contrib`'s output is additive in log-space,
-  not dollars. Each feature's approximate marginal dollar impact is computed as
-  `exp(base_value + contrib_i) - exp(base_value)` against the contribution array's own
-  bias/expected-value term - a standard linear-in-log-space approximation, not an exact
-  decomposition that sums perfectly to the total price. This gets stated in the field name
-  (`approx_impact`, not `impact`) and in the user-facing copy.
-- **A fixed allow-list of "explainable" features**, not every column the model uses.
-  `hdb_lat`, `hdb_long`, `resale_month`, and `resale_year` are real inputs
-  (`predictor.py:314-318`) but meaningless or confusing to show a user as a "driver" of
-  their price (raw coordinates; a calendar index). Only flat_type, flat_model,
-  floor_area_sqm, storey_range, remaining_lease_years, town, the bus/MRT proximity counts,
-  and overall_accessibility_score are eligible to appear as a driver, each with its own
-  display label and value formatter (e.g. `storey_range` "16 TO 18" -> "a high floor
-  (16-18)").
-- **No LLM involved.** The price path has zero LLM calls today (`run_predict_price` in
-  `graph.py` calls `predictor.finalize()` directly, no `chat_completion`). This stays that
-  way: the driver list is computed deterministically in Python and rendered with a plain
-  template in the frontend, not narrated by the LangGraph synthesizer. Keeps the numbers
-  guaranteed-correct and adds no new provider-failure point or latency to a path that
-  currently has none.
-- **`/ask`'s price result needs no main.py change.** `graph.py`'s `run_predict_price`
-  passes `predictor.finalize()`'s return dict straight through to
-  `state["price_result"]` -> `response["price"]` (`graph.py:269-281`, `_to_response` at
-  `graph.py:398`) with no reshaping. Only `/predict-price`'s `PricePredictResponse` Pydantic
-  model (`main.py:146-161`) needs a new field added explicitly.
+- **Leaflet, not MapLibre.** Confirmed via search (not assumed) that OneMap serves plain
+  256px raster XYZ tiles, not a vector tileset - a community snippet defines it as a
+  raster source, and a 2026 OneMap-Orthophoto MapLibre project explicitly notes "OneMap
+  natively serves 256px tiles" (blurry on retina because they're raster, stretched).
+  MapLibre's main strength (vector/WebGL rendering) has nothing to render here; Leaflet is
+  the simpler, lighter, purpose-built tool for consuming raster XYZ tiles, and needs no
+  separate tile-hosting signup (Maptiler/Stadia) the way a MapLibre vector style usually
+  would - consistent with this project's whole free/no-signup/OneMap-centric posture.
+- **Exact tile URL/attribution/auth requirement is NOT assumed - it's Phase 1's first
+  task.** Search turned up a 2015 ArcGIS-style endpoint and a separate `v3` XYZ-style
+  pattern on `maps-a.onemap.sg`; both may be stale. Confirmed against onemap.gov.sg/apidocs
+  directly, with a tiny standalone test page, before any production code depends on it.
+- **next/dynamic(..., { ssr: false }) for the map component.** Leaflet touches `window`/DOM
+  directly at import time and will crash Next.js App Router's server render otherwise - a
+  known, real failure mode for Leaflet in Next.js, not a hypothetical.
+- **A new `_nearest_amenity()` sibling function, not a replacement for
+  `_nearest_amenity_m()`.** `overall_accessibility_score()` still needs the plain-float
+  version for its blended score; this feature needs the full record (name, lat, lon,
+  distance) for mall/school/hawker. Both reuse the same cached coordinate arrays - no
+  duplicate fetching.
+- **Cache format change: `app/data/cache/{mall,school,hawker}.json` go from bare `[lat,
+  lon]` pairs to `[{name, lat, lon}, ...]`.** The names were always available from the
+  source data (`singapore_malls_2026.csv`'s `Mall_Name`, data.gov.sg's `school_name`,
+  OneMap's theme `NAME`) and are already being fetched - `_build_*_coords()` just never
+  kept them. Fixing this means a one-time cache rebuild (delete the 3 existing files, run
+  the builders again with the new shape), not a new data source.
+- **MRT pins reuse `onemap.nearby_mrt_stops()` as-is - no gap there.** It already returns
+  `name` per station; only the "pick the single nearest one" logic is new.
+- **API shape: a new `nearby_amenities` field** (`{mrt: {...}, mall: {...}, school:
+  {...}}`, each `{name, lat, lon, distance_m} | null`) added to `finalize()`'s result dict
+  and `PricePredictResponse`, the same pattern `price_drivers` already used - `/ask`'s
+  response needs no code change for the same reason it didn't last time (it passes
+  `finalize()`'s dict straight through).
+- **Walking-route distance is Phase 5, optional, not part of "done."** It needs a new live
+  OneMap call per amenity per request (real added latency, not free the way the
+  nearest-neighbour lookup is), and a polyline decode step for the frontend. Deliberately
+  deferred; this plan's "Complete" checkpoint doesn't depend on it.
 
 ## Task List
 
-### Phase 1: De-risk `pred_contrib` against the real model (spike, no production code change)
+### Phase 1: De-risk the two real unknowns before writing any UI
 
-- [ ] Task 1: In a throwaway script (same pattern as `predict_price.py` at the repo root),
-  load the real `hdb_price_model.pkl`, build one real feature row the way `finalize()`
-  does, and call `model["model"].predict(np.array([row]), pred_contrib=True)`. Confirm:
-  (a) it doesn't raise, (b) the returned array's shape is `(1, len(model["features"]) + 1)`,
-  (c) summing one row's contributions plus the bias term and exponentiating roughly
-  recovers the same price `finalize()` already returns for that row (sanity check the
-  decomposition is coherent, not necessarily exact). Record the actual object type
-  (`lightgbm.Booster` vs `LGBMRegressor`) and whether `pred_contrib` needed any different
-  call shape than assumed above.
+- [ ] Task 1: Confirm OneMap's current basemap tile URL template, attribution text, and
+  whether it needs the same bearer-token auth the rest of `onemap.py` uses or is a public,
+  no-auth tile endpoint - check onemap.gov.sg/apidocs directly, then prove it with a tiny
+  standalone HTML page (plain Leaflet via CDN, no build step) that actually renders tiles
+  over Singapore.
+- [ ] Task 2: Rewrite `_build_mall_coords()`/`_build_school_coords()`/`_build_hawker_coords()`
+  in `accessibility.py` to keep each amenity's name alongside its lat/lon. Delete the 3
+  existing `app/data/cache/*.json` files and let them rebuild once. Confirm: the rebuilt
+  files contain non-empty `name` for every entry, and the same entry count as before (so
+  nothing silently got dropped in the rewrite).
 
-### Checkpoint: pred_contrib confirmed usable
-- [ ] Task 1's result is unambiguous: shape and bias-term math check out (proceed to
-  Phase 2), or they don't (stop and report back - e.g. if the model object turns out to be
-  something `pred_contrib` isn't supported on, or the feature order doesn't line up with
-  `model["features"]` the way `row` assumes).
+### Checkpoint: Tile source confirmed, caches rebuilt with names
+- [ ] Task 1's test page renders real map tiles over Singapore, with the confirmed URL
+  template and attribution noted for Phase 4.
+- [ ] Task 2's 3 cache files all carry names now; entry counts match their pre-rewrite
+  values.
 
-### Phase 2: Compute driver list in Python (backend only, no API shape change yet)
+### Phase 2: Backend - return the nearest *named* amenity, not just a distance
 
-- [ ] Task 2: Add a feature allow-list + label/value-formatter table in `predictor.py`
-  (flat_type, flat_model, floor_area_sqm, storey_range, remaining_lease_years, town, the
-  four bus/MRT count features, overall_accessibility_score - explicitly excluding hdb_lat,
-  hdb_long, resale_month, resale_year even if they contribute).
-- [ ] Task 3: Add a pure function (e.g. `_top_price_drivers(model, row, contrib_row) ->
-  list[dict]`) that: filters contributions to the allow-list, converts each to an
-  approximate dollar delta against the bias term, sorts by absolute dollar magnitude, and
-  returns the top 3 as `{"feature": ..., "label": ..., "approx_impact": ...}` (positive or
-  negative). Unit-testable with a hand-built fake `model`/`row`/`contrib_row` - no real
-  model file needed for this test.
-- [ ] Task 4: Wire it into `finalize()` - call `.predict(..., pred_contrib=True)` once on
-  the same `row` already built, pass the result through Task 3's function, add the output
-  to the returned dict as `price_drivers` (`predictor.py:326-337`).
+- [ ] Task 3: Add `_nearest_amenity(name, lat, lon) -> dict | None` to `accessibility.py` -
+  reuses `_cached_coords()`'s arrays (now carrying names after Task 2) and an argmin over
+  the same Haversine distances `_nearest_distance_m()` already computes, returning
+  `{"name", "lat", "lon", "distance_m"}` for the single closest mall/school/hawker, or
+  `None` if the cache is empty/unreachable. Leaves `_nearest_amenity_m()` and
+  `overall_accessibility_score()` untouched.
+- [ ] Task 4: Add a similar "nearest of these" helper for MRT, reusing
+  `onemap.nearby_mrt_stops()`'s existing live per-point result (already fetched in
+  `predictor.py`'s `finalize()` for the bus/MRT counts) rather than a new OneMap call.
+- [ ] Task 5: Wire into `predictor.py`'s `finalize()` - build `nearby_amenities` (`mrt`,
+  `mall`, `school`) alongside the existing `counts`/`accessibility_score` computation
+  (`predictor.py:306-310`), add it to the returned result dict.
 
-### Checkpoint: Backend produces a sane driver list
-- [ ] Manual check: call `predictor.predict(...)` (or `finalize()` directly) for 2-3 real
-  postal codes/flat types already known to work, print `price_drivers`, and eyeball that
-  the labels make sense, the signs match intuition (e.g. a higher floor shows positive,
-  a shorter remaining lease shows negative), and no excluded feature (lat/long, resale
-  month/year) ever appears.
-- [ ] Existing behavior unchanged: `price`, `price_low`, `price_high`, `verdict`,
-  `warnings` etc. are identical to before this change for the same inputs (this only adds
-  a field, doesn't touch the existing ones).
+### Checkpoint: Backend returns real named nearest amenities
+- [ ] Manual check on 2-3 real postal codes (reuse the ones from the SHAP feature's
+  checkpoint): `nearby_amenities` names are real, recognizable Singapore places: cross-check
+  one result's distance by hand (e.g. against Google Maps) to sanity-check the number, not
+  just that a number exists.
 
 ### Phase 3: Expose through the API
 
-- [ ] Task 5: Add `price_drivers: list[PriceDriver] = []` (a small new `PriceDriver`
-  Pydantic model: `feature: str`, `label: str`, `approx_impact: float`) to
-  `PricePredictResponse` in `main.py:146-161`. Confirm `/ask`'s response needs no change
-  (per the Architecture Decision above) by checking its response still carries
-  `price_drivers` through unmodified - it's a plain dict, not validated by a Pydantic
-  response model, so this should need no code change, only a manual check.
+- [ ] Task 6: Add `nearby_amenities` (small `Amenity` Pydantic model, `name: str`,
+  `lat: float`, `lon: float`, `distance_m: float`) to `PricePredictResponse` in `main.py`.
+  Confirm `/ask`'s response needs no change (manual check, same reasoning as
+  `price_drivers`).
 
 ### Checkpoint: API surfaces it correctly
-- [ ] `POST /predict-price` response includes `price_drivers` with the expected shape
-  (manual `curl`/HTTP check against the running dev backend).
-- [ ] `POST /ask` (a price-needing question) response's `price` object also includes
-  `price_drivers`, unmodified from what `finalize()` returned.
+- [ ] `POST /predict-price` and `POST /ask`->`/ask/resume` (via curl against the real
+  running backend, same approach used for `price_drivers`) both return `nearby_amenities`
+  with real names and distances.
 
-### Phase 4: Frontend rendering
+### Phase 4: Frontend map rendering
 
-- [ ] Task 6: Add `price_drivers?: { feature: string; label: string; approx_impact: number
-  }[]` to the `PriceResult` type in `frontend/src/lib/api.ts`.
-- [ ] Task 7: Render the drivers in `ResultView` (`frontend/src/components/Chat.tsx:699`),
-  directly under the existing price/verdict/warnings block - a short plain-template line
-  per driver (e.g. "+$35,000 - a high floor (16-18)" / "-$18,000 - 68 years remaining
-  lease"), with a one-line "approximate, not exact" caveat shown once above the list, not
-  per line. No markdown/LLM rendering needed here - plain JSX, same pattern as the
-  existing warnings list.
+- [ ] Task 7: Add `leaflet` + `react-leaflet` (+ `@types/leaflet`) to `frontend/package.json`,
+  import Leaflet's CSS once.
+- [ ] Task 8: Build a `FlatMap` component using Task 1's confirmed tile URL/attribution -
+  centered on the flat's own lat/long (already in the price result), one pin for the flat
+  itself and one each for `nearby_amenities.mrt`/`.mall`/`.school`, each with a popup/label
+  showing name + distance. Wrapped in `next/dynamic(() => import(...), { ssr: false })`.
+- [ ] Task 9: Add `nearby_amenities` to the `PriceResult` type in `frontend/src/lib/api.ts`
+  (same pattern as `price_drivers`), wire `FlatMap` into `ResultView` (`Chat.tsx:699`),
+  rendered near the existing `PriceDrivers` explanation.
 
-### Checkpoint: Complete
-- [ ] End-to-end: ask a real price question through the running frontend+backend, confirm
-  the driver list renders under the price with sensible labels and a visible "approximate"
-  caveat.
-- [ ] No LLM call was added anywhere on the price path (confirm by grep: `predictor.py`
-  still has no `chat_completion` import/call).
-- [ ] No new Python or JS dependency was added (confirm `requirements*.txt` and
-  `package.json` are unchanged).
+### Checkpoint: Complete (core feature)
+- [ ] End-to-end in the browser: map renders with 4 labeled pins (flat + 3 amenities) and
+  correct distances, verified against a real backend payload (the browser pane can't reach
+  `localhost:8010` directly - verify via a mocked-fetch real payload, the same workaround
+  used for the SHAP feature, or a real end-to-end check if network access allows it by then).
+- [ ] No regression to the rest of `ResultView` (price, verdict, warnings, `PriceDrivers`
+  explanation all still render as before).
+- [ ] No new Python dependency; the only new JS dependencies are `leaflet`/`react-leaflet`.
+
+### Phase 5 (OPTIONAL - not required for "done"): Walking-route distance
+
+- [ ] Task 10: Add `onemap.walking_route(lat1, lon1, lat2, lon2)` per OneMap's
+  `/api/public/routingsvc/route` (`routeType=walk`), called concurrently (same
+  `ThreadPoolExecutor` pattern `predictor.py` already uses) for the 2-3 shown amenities,
+  replacing the straight-line `distance_m` with a real walking distance + duration, and
+  decoding `route_geometry`'s polyline to draw the actual path on the map instead of a
+  straight line between pins. Only start this after Phase 4 ships and only if the straight-
+  line version turns out not to be good enough.
 
 ## Risks and Mitigations
 
 | Risk | Impact | Mitigation |
 |------|--------|------------|
-| `pred_contrib`'s shape or the model object type doesn't match what's assumed (raw Booster vs sklearn wrapper, or a feature-order mismatch with `model["features"]`) | High - the whole feature depends on this lining up | Phase 1 spike checks this against the real `.pkl` before any production code is written |
-| The log-space-to-dollar approximation looks "wrong" for flats where multiple large contributions interact non-additively (the per-feature deltas won't sum exactly to the total price swing) | Medium - could read as a bug rather than an inherent approximation | Label the field `approx_impact`, not `impact`; show one explicit "approximate" caveat in the UI; don't claim or display that the deltas sum to the total |
-| A technically-large contribution from an excluded feature (hdb_lat/hdb_long/resale_month/resale_year) quietly dominates the "real" signal, making the shown top-3 from the allow-list look smaller than they actually are relative to the true decomposition | Low-Medium | Known and accepted - these features are genuinely not meaningful to show a user; not something this feature needs to fix, just not misrepresent (no claim that the shown drivers are the only or largest ones) |
+| OneMap's current tile URL/auth requirement turns out different from every example found (all were 2015-2022, possibly stale) | High - the whole map depends on this | Task 1 is a standalone spike against the live docs and a real test page, before any production code is written |
+| Rebuilding the mall/school/hawker caches re-does ~170+ geocoding calls against OneMap/data.gov.sg - could be slow or hit a rate limit | Medium | One deliberate manual run (Task 2), not something that happens automatically on every deploy; the existing `_cached_coords()` pattern already tolerates a slow/failed build by falling back to `MAX_RADIUS_M` |
+| Leaflet crashes on Next.js App Router's server render | Medium-High if missed | `next/dynamic(..., { ssr: false })` - a known, standard fix for this exact problem, built into Task 8 from the start rather than discovered via a crash |
+| Nearest-by-straight-line amenity isn't always the nearest-by-actual-walking-route one (a highway/river between two points) | Low-Medium, accepted | Known limitation of core scope; Phase 5 (optional) is the only way to close this gap, and it's deliberately deferred |
 
 ## Open Questions
 
-- Exact object type of `model["model"]` and whether `pred_contrib=True` needs any
-  different call shape than assumed (resolved by Task 1, not before).
-- Whether 3 drivers is the right number to show, or 2/4 reads better in the actual UI -
-  deferred to Phase 4 eyeballing, easy to tune after the fact (it's a slice, not a
-  constant baked into the backend contract).
+- Exact current OneMap tile URL template and its attribution text - resolved by Task 1,
+  not before.
+- Whether bus stops should also get a pin (goal as stated only mentioned MRT, mall,
+  school) - deferred; easy to add later since `onemap.nearby_bus_stops()` already has
+  everything `nearby_mrt_stops()` does.

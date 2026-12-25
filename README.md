@@ -162,8 +162,9 @@ backend/    Python FastAPI — ML inference + RAG + orchestration, single servic
 ```
 
 No database - the vector index and model file are local, loaded at startup. The
-orchestration graph's in-progress state (for the pause/resume flow) lives in an
-in-memory LangGraph checkpointer, so it resets whenever the backend restarts.
+orchestration graph's in-progress state (for the pause/resume flow) lives in a
+SQLite-backed LangGraph checkpointer (`app/data/sessions/orchestration_checkpoints.sqlite`),
+so a paused thread survives a backend restart instead of being lost.
 The conversation itself isn't stored server-side either: the frontend keeps the
 chat log in memory and resends it (as plain role/content text) with each question,
 so the backend stays stateless across turns and a page reload starts a fresh chat.
