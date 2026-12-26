@@ -47,7 +47,7 @@ def _split_table_rows(table_lines: list[str], chunk_size: int) -> list[str]:
     """Packs a table's rows into chunks without ever splitting a row.
     Docling's own separator row is dropped and rebuilt short."""
     if len(table_lines) < 2:
-        return [l for l in ("\n".join(table_lines),) if l.strip()]
+        return [line for line in ("\n".join(table_lines),) if line.strip()]
     header = table_lines[0]
     n_cols = max(header.count("|") - 1, 1)
     separator = "|" + "|".join(["---"] * n_cols) + "|"

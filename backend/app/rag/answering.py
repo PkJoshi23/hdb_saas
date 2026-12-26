@@ -174,7 +174,7 @@ def answer_policy_question(question: str, index_dir: Path = INDEX_DIR, top_k: in
         return web_cached
 
     hits = retrieve(question, index_dir=index_dir, top_k=top_k)
-    context = "\n\n".join(f"[Source: {h['source']}]\n{h['text']}" for h in hits)
+    context = "\n\n".join(f"[Source: {hit['source']}]\n{hit['text']}" for hit in hits)
 
     try:
         parsed = chat_completion(
@@ -196,8 +196,8 @@ def answer_policy_question(question: str, index_dir: Path = INDEX_DIR, top_k: in
         return _answer_from_web(question)
 
     answer = _clean_answer(parsed.get("answer", ""))
-    titles = sorted({Path(h["source"]).stem for h in hits})
-    sources = [{"title": t, "url": HDB_SOURCE_URLS.get(t)} for t in titles]
+    titles = sorted({Path(hit["source"]).stem for hit in hits})
+    sources = [{"title": title, "url": HDB_SOURCE_URLS.get(title)} for title in titles]
     result = {"answer": answer, "sources": sources, "source": "hdb"}
     answer_cache.store(question, result)
     return result
