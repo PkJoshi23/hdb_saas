@@ -1,58 +1,49 @@
-flowchart LR
+flowchart TB
     subgraph Client["Browser"]
         UI["Next.js Chat UI<br/>(Chat.tsx)"]
     end
 
-    subgraph Backend["FastAPI backend (single process, no DB)"]
-        direction LR
+    subgraph Backend["FastAPI backend (single process, no app DB)"]
         API["/ask · /ask/resume<br/>/ask-policy · /predict-price<br/>API key + rate limit"]
 
         subgraph Orchestration["LangGraph orchestration"]
             direction LR
-            Classify["Classify intent + extract fields<br/>(history-aware)"]
+            Classify["Classify intent + extract fields<br/>(history-aware, via llm/client.py)"]
             Gather["Gather missing fields<br/>interrupt() pause/resume"]
+            Checkpointer[("SQLite checkpointer<br/>orchestration_checkpoints.sqlite")]
             Classify --> Gather
+            Gather -. pause/resume state .-> Checkpointer
         end
 
         subgraph MLPath["ML: price estimator"]
-            direction LR
             Predictor["predictor.py<br/>LightGBM .pkl"]
             OneMap["OneMap geocoding<br/>(unknown postal codes)"]
             Predictor --> OneMap
         end
 
         subgraph RAGPath["RAG: policy Q&A"]
-            direction LR
             Retrieve["retrieve()<br/>FAISS + BM25 index"]
-            Judge{"Context<br/>answers it?"}
-            Gen["LLM generation"]
-            WebFallback["DuckDuckGo search<br/>(ddgs, labeled in UI)"]
+            Judge{"Context answers it?<br/>(via llm/client.py)"}
+            Gen["LLM generation<br/>(via llm/client.py)"]
             Retrieve --> Judge
             Judge -- yes --> Gen
-            Judge -- no --> WebFallback --> Gen
+            Judge -- "no → DuckDuckGo search<br/>(labeled in UI)" --> Gen
         end
 
-        LLM["llm/client.py<br/>Gemini → Groq → DeepSeek<br/>(priority fallback)"]
-
         API --> Classify
-        Gather -->|price intent| Predictor
-        Gather -->|policy intent| Retrieve
-        Classify -. uses .-> LLM
-        Judge -. uses .-> LLM
-        Gen -. uses .-> LLM
+        Gather -->|"price intent<br/>(may combine with policy)"| Predictor
+        Gather -->|"policy intent<br/>(may combine with price)"| Retrieve
     end
 
     subgraph Offline["Offline / build-time"]
-        direction LR
         Docs["app/data/hdb_docs/<br/>HDB policy HTML"]
         BuildIndex["scripts/build_index.py<br/>Docling ingest → chunk → embed"]
         Index["app/data/index/<br/>FAISS + BM25 + chunks.json"]
-        Docs --> BuildIndex --> Index
         Model["app/data/model/<br/>hdb_price_model.pkl<br/>(trained in Databricks)"]
+        Docs --> BuildIndex --> Index
     end
 
-    Index -.loaded at startup.-> Retrieve
-    Model -.loaded at startup.-> Predictor
+    Offline -. "model + index loaded at startup" .-> Backend
 
     UI <--> |"whole chat history<br/>resent each turn"| API
     Predictor --> API
