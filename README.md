@@ -21,7 +21,7 @@ confirmation step, the price + source-cited policy answer, and the architecture 
   to the nearest known block instead of failing outright.
 - **RAG policy Q&A** — answers questions about HDB grants, eligibility and procedures, grounded
   in official HDB documents that are ingested, chunked and embedded into a local vector index
-  (`app/rag/pipeline.py`). A question the local docs genuinely don't cover falls back to a free,
+  (`app/rag/ingest.py` + `app/rag/index.py`). A question the local docs genuinely don't cover falls back to a free,
   no-signup web search, clearly labeled in the UI as not official HDB information.
 - **Orchestration** — a LangGraph graph (`app/orchestration/graph.py`) reads the question *and*
   the conversation so far, classifies it, routes it to the price tool, the policy tool, or both,
