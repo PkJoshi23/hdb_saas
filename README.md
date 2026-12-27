@@ -1,8 +1,26 @@
 # HDB SaaS — Resale Price Estimator + Policy Q&A
 
-A hybrid ML + RAG platform for HDB (Singapore public housing) resale flats, asked as one
-free-text question in a chat window — "what's a 4-room in Yishun worth?" or "what grants
-can I claim?" both just work, and so does asking both at once.
+A chat app for anyone buying an HDB resale flat in Singapore. Just type a plain question —
+"what's a 4-room in Yishun worth?" or "what grants can I claim?" — and it answers right there,
+in the chat. You can even ask both in the same message.
+
+## What it does, in plain words
+
+- **Tells you what a flat is probably worth.** Give it the postal code, flat type, and floor,
+  and it gives you a price range. Missing a detail like the floor size or lease left? It fills
+  that in using typical numbers for that block, so you don't need every field to get an answer.
+- **Answers questions about HDB grants and rules.** Ask about eligibility, grants, or the
+  buying process, and it answers from HDB's own official pages — and shows you which page the
+  answer came from. If HDB's pages genuinely don't cover your question, it says so honestly and
+  does a quick web search instead, clearly marked as "not official HDB information."
+- **Remembers what you already told it.** It's a real conversation, not a form. Ask about one
+  flat, then say "what about Yishun instead?" and it reuses the flat type, size, and lease you
+  already gave — you don't have to repeat yourself.
+- **Only asks for what it's missing.** If it needs one more detail to give you a price, it asks
+  for just that one thing instead of making you fill out a whole form from scratch.
+
+*(Everything below this point is the technical write-up, for developers building or reviewing
+the code.)*
 
 ## Demo
 https://github.com/user-attachments/assets/20dd7684-b08c-4eb3-80d1-c1341a2268f4
