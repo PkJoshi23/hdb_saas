@@ -1,0 +1,59 @@
+flowchart LR
+    subgraph Client["Browser"]
+        UI["Next.js Chat UI<br/>(Chat.tsx)"]
+    end
+
+    subgraph Backend["FastAPI backend (single process, no DB)"]
+        direction LR
+        API["/ask · /ask/resume<br/>/ask-policy · /predict-price<br/>API key + rate limit"]
+
+        subgraph Orchestration["LangGraph orchestration"]
+            direction LR
+            Classify["Classify intent + extract fields<br/>(history-aware)"]
+            Gather["Gather missing fields<br/>interrupt() pause/resume"]
+            Classify --> Gather
+        end
+
+        subgraph MLPath["ML: price estimator"]
+            direction LR
+            Predictor["predictor.py<br/>LightGBM .pkl"]
+            OneMap["OneMap geocoding<br/>(unknown postal codes)"]
+            Predictor --> OneMap
+        end
+
+        subgraph RAGPath["RAG: policy Q&A"]
+            direction LR
+            Retrieve["retrieve()<br/>FAISS + BM25 index"]
+            Judge{"Context<br/>answers it?"}
+            Gen["LLM generation"]
+            WebFallback["DuckDuckGo search<br/>(ddgs, labeled in UI)"]
+            Retrieve --> Judge
+            Judge -- yes --> Gen
+            Judge -- no --> WebFallback --> Gen
+        end
+
+        LLM["llm/client.py<br/>Gemini → Groq → DeepSeek<br/>(priority fallback)"]
+
+        API --> Classify
+        Gather -->|price intent| Predictor
+        Gather -->|policy intent| Retrieve
+        Classify -. uses .-> LLM
+        Judge -. uses .-> LLM
+        Gen -. uses .-> LLM
+    end
+
+    subgraph Offline["Offline / build-time"]
+        direction LR
+        Docs["app/data/hdb_docs/<br/>HDB policy HTML"]
+        BuildIndex["scripts/build_index.py<br/>Docling ingest → chunk → embed"]
+        Index["app/data/index/<br/>FAISS + BM25 + chunks.json"]
+        Docs --> BuildIndex --> Index
+        Model["app/data/model/<br/>hdb_price_model.pkl<br/>(trained in Databricks)"]
+    end
+
+    Index -.loaded at startup.-> Retrieve
+    Model -.loaded at startup.-> Predictor
+
+    UI <--> |"whole chat history<br/>resent each turn"| API
+    Predictor --> API
+    Gen --> API

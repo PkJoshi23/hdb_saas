@@ -87,61 +87,10 @@ confirmation step, the price + source-cited policy answer, and the architecture 
 
 ## Architecture
 
-```mermaid
-flowchart TB
-    subgraph Client["Browser"]
-        UI["Next.js Chat UI<br/>(Chat.tsx)"]
-    end
+![Architecture diagram](docs/media/architecture.svg)
 
-    subgraph Backend["FastAPI backend (single process, no DB)"]
-        API["/ask · /ask/resume<br/>/ask-policy · /predict-price<br/>API key + rate limit"]
-
-        subgraph Orchestration["LangGraph orchestration"]
-            Classify["Classify intent + extract fields<br/>(history-aware)"]
-            Gather["Gather missing fields<br/>interrupt() pause/resume"]
-            Classify --> Gather
-        end
-
-        subgraph MLPath["ML: price estimator"]
-            Predictor["predictor.py<br/>LightGBM .pkl"]
-            OneMap["OneMap geocoding<br/>(unknown postal codes)"]
-            Predictor --> OneMap
-        end
-
-        subgraph RAGPath["RAG: policy Q&A"]
-            Retrieve["retrieve()<br/>FAISS + BM25 index"]
-            Judge{"Context<br/>answers it?"}
-            WebFallback["DuckDuckGo search<br/>(ddgs, labeled in UI)"]
-            Retrieve --> Judge
-            Judge -- yes --> Gen
-            Judge -- no --> WebFallback --> Gen
-            Gen["LLM generation"]
-        end
-
-        LLM["llm/client.py<br/>Gemini → Groq → DeepSeek<br/>(priority fallback)"]
-
-        API --> Classify
-        Gather -->|price intent| Predictor
-        Gather -->|policy intent| Retrieve
-        Classify -. uses .-> LLM
-        Judge -. uses .-> LLM
-        Gen -. uses .-> LLM
-    end
-
-    subgraph Offline["Offline / build-time"]
-        Docs["app/data/hdb_docs/<br/>HDB policy HTML"]
-        BuildIndex["scripts/build_index.py<br/>Docling ingest → chunk → embed"]
-        Index["app/data/index/<br/>FAISS + BM25 + chunks.json"]
-        Docs --> BuildIndex --> Index
-        Index -.loaded at startup.-> Retrieve
-        Model["app/data/model/<br/>hdb_price_model.pkl<br/>(trained in Databricks)"]
-        Model -.loaded at startup.-> Predictor
-    end
-
-    UI <--> |"whole chat history<br/>resent each turn"| API
-    Predictor --> API
-    Gen --> API
-```
+<sub>Source: [`docs/media/architecture.mmd`](docs/media/architecture.mmd) (Mermaid) — rebuild the image after editing it with
+`npx @mermaid-js/mermaid-cli -i docs/media/architecture.mmd -o docs/media/architecture.svg -b white --scale 2`.</sub>
 
 ```
 frontend/   Next.js (App Router) — "Flat Check" UI, calls the backend API
