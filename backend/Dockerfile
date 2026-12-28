@@ -12,6 +12,10 @@ RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTr
 
 COPY app ./app
 
-# Hugging Face Spaces' Docker runtime expects the container to listen on 7860.
+# Hugging Face Spaces' Docker runtime expects the container to listen on 7860;
+# Cloud Run instead injects its own PORT env var (8080) at startup and expects
+# the container to honor it. The shell-form CMD below reads $PORT if the
+# platform sets one, and falls back to 7860 (Hugging Face's default) if not -
+# so the same image runs unmodified on either platform.
 EXPOSE 7860
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "7860"]
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-7860}"]
