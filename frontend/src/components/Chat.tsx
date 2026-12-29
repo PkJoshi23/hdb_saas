@@ -18,6 +18,8 @@ import {
   type MissingField,
   type PriceDriver,
   type Source,
+  type TownTrend,
+  type TrendResult,
 } from "@/lib/api";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -30,6 +32,7 @@ const EXAMPLES = [
   "How much is my Sembawang flat worth?",
   "When do I need an HFE letter before buying a resale flat?",
   "What's a 4 room flat in Tampines worth, and what grants could I claim?",
+  "Which area is trending the most in price right now?",
 ];
 
 const DISCLAIMER = "Estimates only — not official HDB advice.";
@@ -59,12 +62,26 @@ function summarize(res: AskResult): string {
   if (res.policy) {
     parts.push(res.policy.error ? `Policy answer failed: ${res.policy.error}` : res.policy.answer ?? "");
   }
+  if (res.trends) {
+    parts.push(
+      res.trends.error
+        ? `Trend lookup failed: ${res.trends.error}`
+        : `Rising: ${res.trends.rising.map((t) => t.town).join(", ")}`
+    );
+  }
   return parts.join("\n\n");
 }
 
 type DisplayMsg =
   | { id: string; role: "user"; text: string }
-  | { id: string; role: "assistant"; kind: "result"; price?: AskResult["price"]; policy?: AskResult["policy"] }
+  | {
+      id: string;
+      role: "assistant";
+      kind: "result";
+      price?: AskResult["price"];
+      policy?: AskResult["policy"];
+      trends?: AskResult["trends"];
+    }
   | {
       id: string;
       role: "assistant";
@@ -149,7 +166,10 @@ export function Chat() {
         },
       ]);
     } else {
-      setMessages((m) => [...m, { id: newId(), role: "assistant", kind: "result", price: res.price, policy: res.policy }]);
+      setMessages((m) => [
+        ...m,
+        { id: newId(), role: "assistant", kind: "result", price: res.price, policy: res.policy, trends: res.trends },
+      ]);
       setApiHistory((h) => [...h, { role: "assistant", content: summarize(res) }]);
     }
   }
@@ -473,7 +493,7 @@ function MessageBubble({
             />
           ))}
 
-        {msg.kind === "result" && <ResultView price={msg.price} policy={msg.policy} />}
+        {msg.kind === "result" && <ResultView price={msg.price} policy={msg.policy} trends={msg.trends} />}
       </div>
     </div>
   );
@@ -745,7 +765,15 @@ function PriceDrivers({ drivers, estimatedPrice }: { drivers: PriceDriver[]; est
   return <p className="mt-1 text-sm text-ink-soft">{explanation}</p>;
 }
 
-function ResultView({ price, policy }: { price?: AskResult["price"]; policy?: AskResult["policy"] }) {
+function ResultView({
+  price,
+  policy,
+  trends,
+}: {
+  price?: AskResult["price"];
+  policy?: AskResult["policy"];
+  trends?: AskResult["trends"];
+}) {
   return (
     <div className="flex flex-col gap-5">
       {price &&
@@ -801,6 +829,41 @@ function ResultView({ price, policy }: { price?: AskResult["price"]; policy?: As
             )}
           </div>
         ))}
+
+      {trends && (trends.error ? <p className="text-error">{trends.error}</p> : <TrendsView trends={trends} />)}
+    </div>
+  );
+}
+
+function TrendsView({ trends }: { trends: TrendResult }) {
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-sm text-ink-soft">
+        Price trend by town, last {trends.window_months} month{trends.window_months === 1 ? "" : "s"} vs. the{" "}
+        {trends.window_months === 1 ? "month" : "same number of months"} before (as of {trends.latest_month})
+      </p>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <TrendList title="Rising" rows={trends.rising} />
+        <TrendList title="Cooling" rows={trends.cooling} />
+      </div>
+    </div>
+  );
+}
+
+function TrendList({ title, rows }: { title: string; rows: TownTrend[] }) {
+  if (rows.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <p className="text-xs font-semibold uppercase tracking-wide text-ink-soft">{title}</p>
+      {rows.map((row) => (
+        <div key={row.town} className="flex items-baseline justify-between gap-2 text-sm">
+          <span className="text-ink">{row.town}</span>
+          <span className={row.pct_change >= 0 ? "font-semibold text-ochre-ink" : "text-ink-soft"}>
+            {row.pct_change >= 0 ? "+" : ""}
+            {row.pct_change.toFixed(1)}%
+          </span>
+        </div>
+      ))}
     </div>
   );
 }

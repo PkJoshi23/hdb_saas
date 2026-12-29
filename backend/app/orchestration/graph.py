@@ -21,6 +21,7 @@ from app.llm.client import chat_completion
 from app.ml.options import FLAT_MODELS, FLAT_TYPES, STOREY_RANGES, TOWNS
 from app.ml.predictor import OPTIONAL_FIELDS, REQUIRED_FIELDS, predictor
 from app.rag.answering import answer_policy_question
+from app.trends.query import trends_store
 
 logger = logging.getLogger(__name__)
 
@@ -64,13 +65,16 @@ class SessionExpiredError(Exception):
     never started, already evicted by _evict_stale_threads(), or (before this
     module moved off InMemorySaver) lost to a process restart."""
 
-CLASSIFY_SYSTEM_PROMPT = f"""You are the router for an HDB resale-flat assistant with two tools:
+CLASSIFY_SYSTEM_PROMPT = f"""You are the router for an HDB resale-flat assistant with three tools:
 - a price estimator, needing: postal_code, flat_type, storey (a floor or range like "10 TO 12"),
   flat_model, floor_area_sqm, remaining_lease, and optionally town (worked out automatically from
   the postal code if not stated), asking_price (if the user names a price and asks whether it's a
   good deal, fair, or overpriced). The user confirms all of these (town included) on a review
   screen before the price is calculated, so it's fine to pass along your best-effort extraction.
 - a policy search over HDB's eligibility, grant and procedure pages
+- a price-trend lookup, showing which towns' resale prices are rising or cooling fastest over
+  recent months - for questions about which area is "trending", "hot", going up/down in price, or
+  where prices are rising/falling, without naming one specific flat to price
 
 You are given the conversation so far (if any) and the user's latest message. Using the
 conversation for context, decide which tool(s) the latest message needs, extract the price
@@ -88,6 +92,7 @@ Respond with ONLY a JSON object, no other text, of this exact shape:
 {{
   "needs_price": boolean,
   "needs_policy": boolean,
+  "needs_trends": boolean,
   "standalone_question": string,
   "postal_code": string (6 digits) or null,
   "flat_type": one of {FLAT_TYPES} or null,
@@ -101,8 +106,10 @@ Respond with ONLY a JSON object, no other text, of this exact shape:
 
 Only set a price field if it's been stated in the conversation, or maps unambiguously to
 one of the listed values (e.g. "3-room" -> "3 ROOM"). Set needs_price true for any message
-asking what a flat is worth, its price, or its resale value. Set needs_policy true for any
-message about eligibility, grants, procedures, or other HDB policy. Both can be true.
+asking what a specific flat is worth, its price, or its resale value. Set needs_policy true
+for any message about eligibility, grants, procedures, or other HDB policy. Set needs_trends
+true for any message about which area/town is trending, hot, or has rising/falling prices in
+general, without pricing one specific flat. Any combination can be true.
 "standalone_question" is only used for the policy search - make it the full question implied
 by the latest message, with context filled in (e.g. "what grants could I claim?" after a
 message about a flat at a given postal code -> "What grants can I claim buying that resale flat?")."""
@@ -113,12 +120,15 @@ class OrchestratorState(TypedDict):
     history: list[dict]
     needs_price: bool
     needs_policy: bool
+    needs_trends: bool
     price_fields: dict
     resolved_fields: dict | None
     price_result: dict | None
     price_error: str | None
     policy_result: dict | None
     policy_error: str | None
+    trends_result: dict | None
+    trends_error: str | None
     standalone_question: str
 
 
@@ -175,11 +185,26 @@ def classify(state: OrchestratorState) -> dict:
             for field in ALL_PRICE_FIELDS
             if parsed.get(field) not in (None, "")
         }
+        standalone_question = parsed.get("standalone_question") or state["question"]
+        # The policy-answer cache (app/rag/cache.py) is keyed on this rewritten text, not
+        # on the user's raw message - logged here so a "why didn't my repeat question hit
+        # the cache" investigation can compare the two directly instead of guessing.
+        logger.info(
+            "classified",
+            extra={"extra_fields": {
+                "question": state["question"],
+                "standalone_question": standalone_question,
+                "needs_price": bool(parsed.get("needs_price")),
+                "needs_policy": bool(parsed.get("needs_policy")),
+                "needs_trends": bool(parsed.get("needs_trends")),
+            }},
+        )
         return {
             "needs_price": bool(parsed.get("needs_price")),
             "needs_policy": bool(parsed.get("needs_policy")),
+            "needs_trends": bool(parsed.get("needs_trends")),
             "price_fields": _normalize_fields(fields),
-            "standalone_question": parsed.get("standalone_question") or state["question"],
+            "standalone_question": standalone_question,
         }
     except RuntimeError:
         raise
@@ -285,11 +310,27 @@ def run_answer_policy(state: OrchestratorState) -> dict:
         return {}
     question = state.get("standalone_question") or state["question"]
     try:
-        result = answer_policy_question(question)
+        # raw_question lets answer_policy_question also check/store under the user's own
+        # literal message - classify()'s rewrite of `question` isn't guaranteed identical
+        # turn to turn (it sees more conversation history each time), so without this an
+        # exact repeat of the same message can miss the cache. See answering.py's
+        # _cache_keys().
+        result = answer_policy_question(question, raw_question=state["question"])
         return {"policy_result": result}
     except (FileNotFoundError, RuntimeError) as e:
         logger.error("answer_policy_failed", extra={"extra_fields": {"error": str(e)}})
         return {"policy_error": str(e)}
+
+
+def run_trends(state: OrchestratorState) -> dict:
+    if not state.get("needs_trends"):
+        return {}
+    try:
+        result = trends_store.trending_towns()
+        return {"trends_result": result}
+    except (FileNotFoundError, ValueError) as e:
+        logger.error("run_trends_failed", extra={"extra_fields": {"error": str(e)}})
+        return {"trends_error": str(e)}
 
 
 def _build_checkpointer() -> SqliteSaver:
@@ -376,17 +417,20 @@ def _build_graph():
     builder.add_node("confirm_price_fields", confirm_price_fields, retry=io_retry)
     builder.add_node("predict_price", run_predict_price, retry=io_retry)
     builder.add_node("answer_policy", run_answer_policy, retry=io_retry)
+    builder.add_node("run_trends", run_trends, retry=io_retry)
     builder.add_edge(START, "classify")
     builder.add_edge("classify", "gather_missing_fields")
-    # confirm_price_fields (which pauses for the user's review) and answer_policy don't depend on
-    # each other's output - fanning out to both from here, rather than chaining one after the
-    # other, lets LangGraph run them concurrently, so the policy answer isn't held up waiting on
-    # the user to confirm their flat's details.
+    # confirm_price_fields (which pauses for the user's review), answer_policy and run_trends
+    # don't depend on each other's output - fanning out to all three from here, rather than
+    # chaining them, lets LangGraph run them concurrently, so neither the policy answer nor the
+    # trend lookup is held up waiting on the user to confirm their flat's details.
     builder.add_edge("gather_missing_fields", "confirm_price_fields")
     builder.add_edge("gather_missing_fields", "answer_policy")
+    builder.add_edge("gather_missing_fields", "run_trends")
     builder.add_edge("confirm_price_fields", "predict_price")
     builder.add_edge("predict_price", END)
     builder.add_edge("answer_policy", END)
+    builder.add_edge("run_trends", END)
     return builder.compile(checkpointer=checkpointer)
 
 
@@ -403,13 +447,17 @@ def _to_response(result: dict) -> dict:
             if "missing_fields" in payload
             else {"status": "needs_confirmation", "confirm_fields": payload["confirm_fields"]}
         )
-        # answer_policy runs in parallel with confirm_price_fields (see _build_graph), so its
-        # result can already be in by the time confirm_price_fields pauses - show it right away
-        # rather than making the user wait for both.
+        # answer_policy and run_trends run in parallel with confirm_price_fields (see
+        # _build_graph), so their results can already be in by the time confirm_price_fields
+        # pauses - show them right away rather than making the user wait for all three.
         if result.get("policy_result") is not None:
             response["policy"] = result["policy_result"]
         elif result.get("policy_error"):
             response["policy"] = {"error": result["policy_error"]}
+        if result.get("trends_result") is not None:
+            response["trends"] = result["trends_result"]
+        elif result.get("trends_error"):
+            response["trends"] = {"error": result["trends_error"]}
         return response
 
     response: dict = {"status": "done"}
@@ -423,6 +471,11 @@ def _to_response(result: dict) -> dict:
     elif result.get("policy_error"):
         response["policy"] = {"error": result["policy_error"]}
 
+    if result.get("trends_result") is not None:
+        response["trends"] = result["trends_result"]
+    elif result.get("trends_error"):
+        response["trends"] = {"error": result["trends_error"]}
+
     return response
 
 
@@ -434,12 +487,15 @@ def start(question: str, thread_id: str, history: list[dict] | None = None) -> d
         "history": history or [],
         "needs_price": False,
         "needs_policy": False,
+        "needs_trends": False,
         "price_fields": {},
         "resolved_fields": None,
         "price_result": None,
         "price_error": None,
         "policy_result": None,
         "policy_error": None,
+        "trends_result": None,
+        "trends_error": None,
         "standalone_question": "",
     }
     _touch_thread(thread_id)

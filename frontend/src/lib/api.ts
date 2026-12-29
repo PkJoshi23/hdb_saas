@@ -51,6 +51,24 @@ export type PriceResult = {
   error?: string;
 };
 
+// One town's change in median price per sqm between two windows - see
+// backend/app/trends/query.py's TownTrend, which this must stay in sync with by hand.
+export type TownTrend = {
+  town: string;
+  recent_median_price_per_sqm: number;
+  prior_median_price_per_sqm: number;
+  pct_change: number;
+  recent_transactions: number;
+};
+
+export type TrendResult = {
+  window_months: number;
+  latest_month: string;
+  rising: TownTrend[];
+  cooling: TownTrend[];
+  error?: string;
+};
+
 export type AskResult = {
   status: "done" | "needs_input" | "needs_confirmation";
   session_id: string;
@@ -58,6 +76,7 @@ export type AskResult = {
   confirm_fields?: ConfirmFields;
   price?: PriceResult;
   policy?: { answer?: string; sources?: Source[]; source?: "hdb" | "web"; error?: string };
+  trends?: TrendResult;
 };
 
 export type HistoryMessage = {

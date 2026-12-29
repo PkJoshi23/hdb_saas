@@ -6,3 +6,5 @@ langgraph
 # SQLite-backed checkpointer: orchestration state must survive a process
 # restart while a thread is paused at an interrupt() (see app/orchestration/graph.py).
 langgraph-checkpoint-sqlite
+# Queries the pre-built town price-trend database (app/trends/query.py).
+duckdb
