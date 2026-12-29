@@ -157,22 +157,47 @@ def _answer_from_web(question: str) -> PolicyAnswer:
         }
         for r in results
     ]
-    result = {"answer": answer, "sources": sources, "source": "web"}
-    web_answer_cache.store(question, result)
-    return result
+    return {"answer": answer, "sources": sources, "source": "web"}
 
 
-def answer_policy_question(question: str, index_dir: Path = INDEX_DIR, top_k: int = 6) -> PolicyAnswer:
-    cached = answer_cache.lookup(question)
-    if cached is not None:
-        return cached
+def _cache_keys(question: str, raw_question: str | None) -> list[str]:
+    """The text(s) to check/store this answer under. `/ask` passes both the LLM-rewritten,
+    context-filled `question` actually used for retrieval and the user's own literal
+    `raw_question` - orchestration's classify() (app/orchestration/graph.py) rewrites the
+    question fresh on every turn, so a verbatim-repeated message can come back reworded
+    slightly differently each time even though the user typed the same thing. Checking and
+    storing under both means an exact repeat hits the cache regardless of which form it
+    matches, instead of silently missing and re-running the full pipeline. Order matters:
+    raw_question (what the user actually typed) is tried first."""
+    seen: set[str] = set()
+    keys = []
+    for key in (raw_question, question):
+        if key and key not in seen:
+            seen.add(key)
+            keys.append(key)
+    return keys
+
+
+def answer_policy_question(
+    question: str, index_dir: Path = INDEX_DIR, top_k: int = 6, *, raw_question: str | None = None
+) -> PolicyAnswer:
+    cache_keys = _cache_keys(question, raw_question)
+
+    for key in cache_keys:
+        cached = answer_cache.lookup(key)
+        if cached is not None:
+            logger.info("policy_cache_hit", extra={"extra_fields": {"cache": "hdb", "question": key}})
+            return cached
 
     # Checked before retrieval, not just inside _answer_from_web, so a
     # repeat question skips the HDB-doc check too, not just the web search.
-    web_cached = web_answer_cache.lookup(question)
-    if web_cached is not None:
-        return web_cached
+    for key in cache_keys:
+        web_cached = web_answer_cache.lookup(key)
+        if web_cached is not None:
+            logger.info("policy_cache_hit", extra={"extra_fields": {"cache": "web", "question": key}})
+            return web_cached
 
+    logger.info("policy_cache_miss", extra={"extra_fields": {"question": question, "raw_question": raw_question}})
     hits = retrieve(question, index_dir=index_dir, top_k=top_k)
     context = "\n\n".join(f"[Source: {hit['source']}]\n{hit['text']}" for hit in hits)
 
@@ -193,11 +218,15 @@ def answer_policy_question(question: str, index_dir: Path = INDEX_DIR, top_k: in
     # `is not True`, not `not parsed.get(...)`: a truthy string like "false"
     # must still fail safe into the web fallback.
     if parsed.get("answered") is not True:
-        return _answer_from_web(question)
+        result = _answer_from_web(question)
+        for key in cache_keys:
+            web_answer_cache.store(key, result)
+        return result
 
     answer = _clean_answer(parsed.get("answer", ""))
     titles = sorted({Path(hit["source"]).stem for hit in hits})
     sources = [{"title": title, "url": HDB_SOURCE_URLS.get(title)} for title in titles]
     result = {"answer": answer, "sources": sources, "source": "hdb"}
-    answer_cache.store(question, result)
+    for key in cache_keys:
+        answer_cache.store(key, result)
     return result
