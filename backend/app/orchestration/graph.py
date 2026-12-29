@@ -73,8 +73,12 @@ CLASSIFY_SYSTEM_PROMPT = f"""You are the router for an HDB resale-flat assistant
   screen before the price is calculated, so it's fine to pass along your best-effort extraction.
 - a policy search over HDB's eligibility, grant and procedure pages
 - a price-trend lookup, showing which towns' resale prices are rising or cooling fastest over
-  recent months - for questions about which area is "trending", "hot", going up/down in price, or
-  where prices are rising/falling, without naming one specific flat to price
+  recent months - ONLY for questions that explicitly ask about change over time: which area is
+  "trending", "hot", or has prices "going up"/"going down"/"rising"/"falling"/"increasing"/
+  "decreasing". A generic question about price level - "what's the average resale price",
+  "resale prices by town", "how much do flats cost" - is NOT a trend question even though it
+  mentions price and no specific flat; it doesn't fit any of these three tools, so leave all
+  three false for it rather than defaulting to the trend lookup.
 
 You are given the conversation so far (if any) and the user's latest message. Using the
 conversation for context, decide which tool(s) the latest message needs, extract the price
@@ -108,8 +112,10 @@ Only set a price field if it's been stated in the conversation, or maps unambigu
 one of the listed values (e.g. "3-room" -> "3 ROOM"). Set needs_price true for any message
 asking what a specific flat is worth, its price, or its resale value. Set needs_policy true
 for any message about eligibility, grants, procedures, or other HDB policy. Set needs_trends
-true for any message about which area/town is trending, hot, or has rising/falling prices in
-general, without pricing one specific flat. Any combination can be true.
+true ONLY for a message that explicitly asks about price change over time (trending, hot,
+rising/falling/increasing/decreasing/going up/going down) - not for a generic question about
+price level with no specific flat, which should leave needs_price, needs_policy and
+needs_trends all false. Any combination of the three can be true.
 "standalone_question" is only used for the policy search - make it the full question implied
 by the latest message, with context filled in (e.g. "what grants could I claim?" after a
 message about a flat at a given postal code -> "What grants can I claim buying that resale flat?")."""
