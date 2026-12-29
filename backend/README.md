@@ -19,7 +19,7 @@ The Dockerfile above runs as-is on Cloud Run. From this `backend/` folder, with 
 gcloud run deploy hdb-saas-backend `
   --source . `
   --region asia-southeast1 `
-  --memory 1Gi `
+  --memory 2Gi `
   --cpu 1 `
   --min-instances 0 `
   --max-instances 1 `
@@ -31,8 +31,13 @@ gcloud run deploy hdb-saas-backend `
 
 Notes:
 
-- `--memory 1Gi`: the image bundles `sentence-transformers` + `faiss` + `lightgbm`, which
-  need more than Cloud Run's 512MiB default to load without an out-of-memory kill.
+- `--memory 2Gi`: the image bundles `sentence-transformers` (torch) + `faiss` + `lightgbm`
+  + `langgraph`, which together exceed Cloud Run's 512MiB default - and even 1GiB, measured
+  at ~1033MiB used once a real `/ask` request runs all of them together - without an
+  out-of-memory kill.
+- The base image needs `libgomp1` installed (see the Dockerfile) for `lightgbm` to import at
+  all - without it, loading the price model crashes with
+  `OSError: libgomp.so.1: cannot open shared object file`.
 - `--min-instances 0` keeps this on Cloud Run's always-free tier (the service scales to
   zero and costs nothing while idle), at the cost of a slow (15-30s) first request after
   any idle period while the embedding model and indexes reload - see `_warm_up_blocking()`
