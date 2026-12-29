@@ -2,6 +2,14 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
+# libgomp1 (GNU OpenMP runtime) isn't in the slim base image, but lightgbm's
+# compiled extension links against it at import time - without it,
+# `import lightgbm` fails with "OSError: libgomp.so.1: cannot open shared
+# object file", which only surfaces the first time the price model actually
+# loads (predictor.warm_up() / predictor.load() in app/ml/predictor.py).
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY requirements.txt requirements-serve.txt ./
 RUN pip install --no-cache-dir -r requirements-serve.txt
 
